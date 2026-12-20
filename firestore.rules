@@ -1,0 +1,460 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email == 'ibrahimglory14@gmail.com';
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'firstName',
+          'lastName',
+          'username',
+          'preferredCallName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'firstName',
+          'lastName',
+          'nickname',
+          'username',
+          'preferredCallName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid == userId && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && request.auth.token.email is string
+        && data.email == request.auth.token.email
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 50
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 50
+        && (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 40))
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 30
+        && data.username.matches('^[a-zA-Z0-9._-]+$')
+        && data.preferredCallName is string && data.preferredCallName.size() >= 1 && data.preferredCallName.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatThread(data, userId, chatId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'archived',
+          'messageCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'archived',
+          'messageCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == chatId
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.archived is bool
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId, chatId, messageId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'chatId',
+          'role',
+          'text',
+          'timestampLabel',
+          'hasError',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'chatId',
+          'role',
+          'text',
+          'timestampLabel',
+          'hasError',
+          'attachments',
+          'createdAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == messageId
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.chatId is string && data.chatId.size() >= 1 && data.chatId.size() <= 128 && data.chatId == chatId
+        && data.role in ['user', 'model']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 12000
+        && data.timestampLabel is string && data.timestampLabel.size() >= 1 && data.timestampLabel.size() <= 32
+        && data.hasError is bool
+        && (!('attachments' in data) || (
+          data.attachments is list
+          && data.attachments.size() <= 4
+          && (data.attachments.size() == 0 || data.attachments[0] is map)
+        ))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPartnerRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'applicantName',
+          'applicantEmail',
+          'businessName',
+          'category',
+          'zone',
+          'hours',
+          'contactInfo',
+          'summary',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'applicantName',
+          'applicantEmail',
+          'businessName',
+          'category',
+          'zone',
+          'hours',
+          'contactInfo',
+          'summary',
+          'tier',
+          'presenceType',
+          'websiteUrl',
+          'whatsappPhone',
+          'campusLocationId',
+          'formattedAddress',
+          'latitude',
+          'longitude',
+          'googlePlaceId',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == requestId
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 80
+        && data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 254
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 80
+        && data.category in [
+          'Restaurants & Food',
+          'Snacks, Shawarma & Suya',
+          'Cakes & Small Chops',
+          'Fashion & Clothing',
+          'Online Store & Vendors',
+          'Tech, Dev & Digital Services',
+          'Hangout & Events',
+          'Beauty & Salon',
+          'Hostel',
+          'Academic & Printing',
+          'Dining & Services',
+          'Student Support',
+          'Health & Safety'
+        ]
+        && data.zone is string && data.zone.size() >= 2 && data.zone.size() <= 60
+        && data.hours is string && data.hours.size() >= 2 && data.hours.size() <= 60
+        && data.contactInfo is string && data.contactInfo.size() >= 4 && data.contactInfo.size() <= 120
+        && data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 600
+        && (!('tier' in data) || data.tier in ['standard', 'featured'])
+        && (!('presenceType' in data) || data.presenceType in ['physical', 'online', 'both'])
+        && (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 200 && data.websiteUrl.matches('^https?://.+')))
+        && (!('whatsappPhone' in data) || (data.whatsappPhone is string && data.whatsappPhone.size() <= 30))
+        && (!('campusLocationId' in data) || (data.campusLocationId is string && data.campusLocationId.size() <= 64))
+        && (!('formattedAddress' in data) || (data.formattedAddress is string && data.formattedAddress.size() <= 200))
+        && (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90))
+        && (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
+        && (!('googlePlaceId' in data) || (data.googlePlaceId is string && data.googlePlaceId.size() <= 256))
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerListing(data, listingId) {
+      return data.keys().hasAll([
+          'id',
+          'requestId',
+          'name',
+          'category',
+          'zone',
+          'hours',
+          'contactInfo',
+          'summary',
+          'active',
+          'publishedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'requestId',
+          'name',
+          'category',
+          'zone',
+          'hours',
+          'contactInfo',
+          'summary',
+          'tier',
+          'presenceType',
+          'websiteUrl',
+          'whatsappPhone',
+          'campusLocationId',
+          'formattedAddress',
+          'latitude',
+          'longitude',
+          'googlePlaceId',
+          'expiresAtDate',
+          'active',
+          'publishedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == listingId
+        && data.requestId is string && data.requestId.size() >= 1 && data.requestId.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.category in [
+          'Restaurants & Food',
+          'Snacks, Shawarma & Suya',
+          'Cakes & Small Chops',
+          'Fashion & Clothing',
+          'Online Store & Vendors',
+          'Tech, Dev & Digital Services',
+          'Hangout & Events',
+          'Beauty & Salon',
+          'Hostel',
+          'Academic & Printing',
+          'Dining & Services',
+          'Student Support',
+          'Health & Safety'
+        ]
+        && data.zone is string && data.zone.size() >= 2 && data.zone.size() <= 60
+        && data.hours is string && data.hours.size() >= 2 && data.hours.size() <= 60
+        && data.contactInfo is string && data.contactInfo.size() >= 4 && data.contactInfo.size() <= 120
+        && data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 600
+        && (!('tier' in data) || data.tier in ['standard', 'featured'])
+        && (!('presenceType' in data) || data.presenceType in ['physical', 'online', 'both'])
+        && (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 200 && data.websiteUrl.matches('^https?://.+')))
+        && (!('whatsappPhone' in data) || (data.whatsappPhone is string && data.whatsappPhone.size() <= 30))
+        && (!('campusLocationId' in data) || (data.campusLocationId is string && data.campusLocationId.size() <= 64))
+        && (!('formattedAddress' in data) || (data.formattedAddress is string && data.formattedAddress.size() <= 200))
+        && (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90))
+        && (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
+        && (!('googlePlaceId' in data) || (data.googlePlaceId is string && data.googlePlaceId.size() <= 256))
+        && (!('expiresAtDate' in data) || (data.expiresAtDate is string && data.expiresAtDate.size() == 10 && data.expiresAtDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && data.active is bool
+        && data.publishedBy is string && data.publishedBy.size() >= 1 && data.publishedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Owner-only user account profiles (no list queries allowed to prevent PII scraping)
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'firstName',
+            'lastName',
+            'nickname',
+            'username',
+            'preferredCallName',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // User's Chat Threads (history, archive, delete)
+      match /chats/{chatId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidChatThread(incoming(), userId, chatId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && isValidChatThread(incoming(), userId, chatId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            // Action: Append/update message count or title
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'archived', 'messageCount', 'updatedAt'])
+            ||
+            // Action: Archive or unarchive chat thread
+            incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(chatId)
+          && existing().ownerId == request.auth.uid;
+
+        // Messages inside a Chat Thread
+        match /messages/{messageId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && existing().ownerId == request.auth.uid;
+          allow list: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && existing().ownerId == request.auth.uid;
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isValidChatMessage(incoming(), userId, chatId, messageId)
+            && incoming().createdAt == request.time
+            && getAfter(/databases/$(database)/documents/users/$(userId)/chats/$(chatId)).data.ownerId == request.auth.uid;
+          allow update: if false;
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && existing().ownerId == request.auth.uid;
+        }
+      }
+    }
+
+    // Partner Listing Requests (Requester-only or Admin)
+    match /partnerRequests/{requestId} {
+      allow get: if isValidId(requestId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+      allow list: if (isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidPartnerRequest(incoming(), requestId)
+        && incoming().ownerId == request.auth.uid
+        && request.auth.token.email is string
+        && incoming().applicantEmail == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isAdmin()
+        && isValidId(requestId)
+        && isValidPartnerRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().applicantEmail == existing().applicantEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(requestId)
+        && ((isVerifiedUser() && existing().ownerId == request.auth.uid) || isAdmin());
+    }
+
+    // Approved Campus Partner Directory Listings (Visible to verified users, managed by Admin)
+    match /partnerListings/{listingId} {
+      allow get: if isValidId(listingId)
+        && ((isVerifiedUser() && existing().active == true) || isAdmin());
+      allow list: if (isVerifiedUser() && existing().active == true) || isAdmin();
+      allow create: if isAdmin()
+        && isValidId(listingId)
+        && isValidPartnerListing(incoming(), listingId)
+        && incoming().publishedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(listingId)
+        && isValidPartnerListing(incoming(), listingId)
+        && incoming().id == existing().id
+        && incoming().requestId == existing().requestId
+        && incoming().publishedBy == existing().publishedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'active',
+          'name',
+          'category',
+          'zone',
+          'hours',
+          'contactInfo',
+          'summary',
+          'tier',
+          'presenceType',
+          'websiteUrl',
+          'whatsappPhone',
+          'campusLocationId',
+          'formattedAddress',
+          'latitude',
+          'longitude',
+          'googlePlaceId',
+          'expiresAtDate',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(listingId);
+    }
+  }
+}

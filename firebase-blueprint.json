@@ -1,0 +1,529 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated ChatOAU user account profile storing identity details collected during account creation or onboarding.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the user.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "firstName": {
+          "type": "string",
+          "description": "User first name.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "lastName": {
+          "type": "string",
+          "description": "User last name.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Optional preferred nickname.",
+          "maxLength": 40
+        },
+        "username": {
+          "type": "string",
+          "description": "User-chosen handle/username (letters, numbers, dots, underscores, hyphens).",
+          "minLength": 3,
+          "maxLength": 30,
+          "pattern": "^[a-zA-Z0-9._-]+$"
+        },
+        "preferredCallName": {
+          "type": "string",
+          "description": "Resolved display name used by ChatOAU when addressing the user (nickname or firstName).",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "firstName",
+        "lastName",
+        "username",
+        "preferredCallName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "A single ChatOAU conversation thread owned by an authenticated user, supporting archive and delete.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique chat thread identifier.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the thread owner.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Short display title of the chat thread.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether this chat thread is moved to Archived Chats."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Total number of persisted messages in this chat thread."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the chat thread was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the chat thread was last updated or archived."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "archived",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "A single message inside a user's ChatThread subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique message identifier.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the thread owner.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "chatId": {
+          "type": "string",
+          "description": "Parent ChatThread ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "model"],
+          "description": "Message author role."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text.",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "timestampLabel": {
+          "type": "string",
+          "description": "Formatted local time label shown in the UI.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "hasError": {
+          "type": "boolean",
+          "description": "Whether this message represents an AI request error."
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Optional bounded list of up to 4 structured campus attachment objects."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was persisted."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "chatId",
+        "role",
+        "text",
+        "timestampLabel",
+        "hasError",
+        "createdAt"
+      ]
+    },
+    "PartnerRequest": {
+      "title": "PartnerRequest",
+      "description": "Campus business or hostel directory listing application submitted by a verified user for manual admin review.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique partner request identifier.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requester.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "applicantName": {
+          "type": "string",
+          "description": "Name of the person submitting the listing request.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "applicantEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email of the requester.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "businessName": {
+          "type": "string",
+          "description": "Business, hostel, eatery, or service name.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Restaurants & Food",
+            "Snacks, Shawarma & Suya",
+            "Cakes & Small Chops",
+            "Fashion & Clothing",
+            "Online Store & Vendors",
+            "Tech, Dev & Digital Services",
+            "Hangout & Events",
+            "Beauty & Salon",
+            "Hostel",
+            "Academic & Printing",
+            "Dining & Services",
+            "Student Support",
+            "Health & Safety"
+          ],
+          "description": "Directory category for the business."
+        },
+        "zone": {
+          "type": "string",
+          "description": "Campus zone or surrounding area (e.g., Asherifa, Damico, Campus Gate).",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "hours": {
+          "type": "string",
+          "description": "Operating hours.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "contactInfo": {
+          "type": "string",
+          "description": "Public phone, WhatsApp, or address to display if approved.",
+          "minLength": 4,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "description": "Description of products or services offered to OAU students.",
+          "minLength": 5,
+          "maxLength": 600
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["standard", "featured"],
+          "description": "Requested listing tier: standard or featured top spot."
+        },
+        "presenceType": {
+          "type": "string",
+          "enum": ["physical", "online", "both"],
+          "description": "Whether the business has a physical location, operates online only, or both."
+        },
+        "websiteUrl": {
+          "type": "string",
+          "description": "Optional website, portfolio, or social storefront URL (https:// or http://).",
+          "maxLength": 200,
+          "pattern": "^https?://.+"
+        },
+        "whatsappPhone": {
+          "type": "string",
+          "description": "Optional phone or WhatsApp number for direct student contact buttons.",
+          "maxLength": 30
+        },
+        "campusLocationId": {
+          "type": "string",
+          "description": "Optional verified OAU campus landmark ID for map pin navigation (only for physical locations).",
+          "maxLength": 64
+        },
+        "formattedAddress": {
+          "type": "string",
+          "description": "Optional human-readable street address resolved from Google Maps or typed by the applicant.",
+          "maxLength": 200
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Optional geocoded latitude coordinate (-90 to 90).",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Optional geocoded longitude coordinate (-180 to 180).",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "googlePlaceId": {
+          "type": "string",
+          "description": "Optional Google Place ID corresponding to the resolved business address.",
+          "maxLength": 256
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Moderation workflow status managed by admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "applicantName",
+        "applicantEmail",
+        "businessName",
+        "category",
+        "zone",
+        "hours",
+        "contactInfo",
+        "summary",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartnerListing": {
+      "title": "PartnerListing",
+      "description": "Admin-approved campus partner business or hostel displayed inside the OAU Campus Directory.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique partner listing identifier.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "requestId": {
+          "type": "string",
+          "description": "Source PartnerRequest ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Approved business or hostel display name.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Restaurants & Food",
+            "Snacks, Shawarma & Suya",
+            "Cakes & Small Chops",
+            "Fashion & Clothing",
+            "Online Store & Vendors",
+            "Tech, Dev & Digital Services",
+            "Hangout & Events",
+            "Beauty & Salon",
+            "Hostel",
+            "Academic & Printing",
+            "Dining & Services",
+            "Student Support",
+            "Health & Safety"
+          ],
+          "description": "Directory category."
+        },
+        "zone": {
+          "type": "string",
+          "description": "Campus area or location.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "hours": {
+          "type": "string",
+          "description": "Operating hours.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "contactInfo": {
+          "type": "string",
+          "description": "Public contact phone, WhatsApp, or address.",
+          "minLength": 4,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "description": "Verified business description.",
+          "minLength": 5,
+          "maxLength": 600
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["standard", "featured"],
+          "description": "Active listing tier: standard or featured top spot."
+        },
+        "presenceType": {
+          "type": "string",
+          "enum": ["physical", "online", "both"],
+          "description": "Whether the business has a physical location, operates online only, or both."
+        },
+        "websiteUrl": {
+          "type": "string",
+          "description": "Optional website, portfolio, or social storefront URL (https:// or http://).",
+          "maxLength": 200,
+          "pattern": "^https?://.+"
+        },
+        "whatsappPhone": {
+          "type": "string",
+          "description": "Optional phone or WhatsApp number for direct student contact buttons.",
+          "maxLength": 30
+        },
+        "campusLocationId": {
+          "type": "string",
+          "description": "Optional verified OAU campus landmark ID for map pin navigation (only for physical locations).",
+          "maxLength": 64
+        },
+        "formattedAddress": {
+          "type": "string",
+          "description": "Optional human-readable street address resolved from Google Maps or typed by the applicant.",
+          "maxLength": 200
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Optional geocoded latitude coordinate (-90 to 90).",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Optional geocoded longitude coordinate (-180 to 180).",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "googlePlaceId": {
+          "type": "string",
+          "description": "Optional Google Place ID corresponding to the resolved business address.",
+          "maxLength": 256
+        },
+        "expiresAtDate": {
+          "type": "string",
+          "description": "Optional paid renewal expiry date in YYYY-MM-DD format.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the listing is currently live in the Directory."
+        },
+        "publishedBy": {
+          "type": "string",
+          "description": "UID of the admin who approved and published the listing.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the listing was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the listing was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "requestId",
+        "name",
+        "category",
+        "zone",
+        "hours",
+        "contactInfo",
+        "summary",
+        "active",
+        "publishedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile documents containing PII and preferred names."
+    },
+    "/users/{userId}/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Per-user chat threads supporting history, archiving, and deletion."
+    },
+    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Messages belonging to a specific user's chat thread."
+    },
+    "/partnerRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PartnerRequest" },
+      "description": "Campus partner listing inquiries readable only by requester or verified admin."
+    },
+    "/partnerListings/{listingId}": {
+      "schema": { "$ref": "#/entities/PartnerListing" },
+      "description": "Admin-approved campus partner directory listings visible to verified users."
+    }
+  }
+}

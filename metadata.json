@@ -1,0 +1,10 @@
+{
+  "name": "ChatOAU",
+  "description": "AI-powered smart campus companion for Obafemi Awolowo University students and prospective students, featuring conversational guidance, interactive campus navigation, Fresher\u0027s Guide, directory, and academic tools.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
