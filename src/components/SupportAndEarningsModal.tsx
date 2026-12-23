@@ -607,14 +607,42 @@ export default function SupportAndEarningsModal({
           ) : (
             <div className="space-y-3.5">
               {submittedRequest && (
-                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
-                  <p className="font-semibold flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    Request saved for review!
-                  </p>
-                  <p>
-                    We received your request for <strong>{submittedRequest.businessName}</strong>. No payment is charged now—we&apos;ll contact you via your email or phone once reviewed.
-                  </p>
+                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-3.5 text-xs text-emerald-900 dark:text-emerald-200 space-y-2.5">
+                  <div className="space-y-1">
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      Request saved for review!
+                    </p>
+                    <p>
+                      We received your request for <strong>{submittedRequest.businessName}</strong>. No payment is charged now—we&apos;ll review it and reach out to agree on price and duration (1, 2, 3, or 6 months).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {config?.whatsappDigits && (
+                      <a
+                        href={`https://wa.me/${config.whatsappDigits}?text=${encodeURIComponent(
+                          `Hello ChatOAU, I just submitted a Campus Partner listing request for "${submittedRequest.businessName}" (${submittedRequest.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}). I'd like to discuss pricing and duration to go live.`,
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[34px] px-3 rounded-lg bg-[#1E605A] text-white text-[11px] font-semibold hover:bg-[#184E49] inline-flex items-center gap-1.5"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Fast-track on WhatsApp
+                      </a>
+                    )}
+                    <a
+                      href={`mailto:${config?.supportEmail || BUILDER_EMAIL}?subject=${encodeURIComponent(
+                        `ChatOAU Partner Listing — ${submittedRequest.businessName}`,
+                      )}&body=${encodeURIComponent(
+                        `Hello ChatOAU,\n\nI just submitted a listing request for "${submittedRequest.businessName}" (${submittedRequest.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}).\nLet's discuss pricing and duration (1, 2, 3, or 6 months) to get it published.`,
+                      )}`}
+                      className="min-h-[34px] px-3 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-slate-900/60 text-emerald-900 dark:text-emerald-200 text-[11px] font-semibold hover:bg-white inline-flex items-center gap-1.5"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      Email to Confirm
+                    </a>
+                  </div>
                 </div>
               )}
 
@@ -641,7 +669,7 @@ export default function SupportAndEarningsModal({
                       Standard Listing
                     </p>
                     <p className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5 leading-snug">
-                      Directory card + WhatsApp, Call &amp; Map pin buttons.
+                      Directory card + WhatsApp, Call, Website &amp; Map buttons (1–6 months).
                     </p>
                   </button>
                   <button
@@ -1032,45 +1060,54 @@ export default function SupportAndEarningsModal({
                   </span>
                 </div>
 
-                {config?.paystackReady ? (
-                  checkoutUrl ? (
+                {(config?.paystackReady || config?.paymentPageUrl) && (
+                  config.paystackReady ? (
+                    checkoutUrl ? (
+                      <a
+                        href={checkoutUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors inline-flex items-center justify-center gap-2"
+                      >
+                        Open Paystack Checkout (₦{(checkoutAmount ?? safeDisplayAmount).toLocaleString()})
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold hover:bg-[#193B5E] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <CreditCard className="w-4 h-4" />
+                        {submitting
+                          ? 'Preparing Checkout...'
+                          : `Pay with Paystack (₦${safeDisplayAmount.toLocaleString()})`}
+                      </button>
+                    )
+                  ) : (
                     <a
-                      href={checkoutUrl}
+                      href={config.paymentPageUrl!}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 transition-colors inline-flex items-center justify-center gap-2"
-                    >
-                      Open Paystack Checkout (₦{(checkoutAmount ?? safeDisplayAmount).toLocaleString()})
-                      <ExternalLink className="w-4 h-4" />
-                    </a>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold hover:bg-[#193B5E] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+                      onClick={(e) => {
+                        if (!validateSupportForm()) e.preventDefault();
+                      }}
+                      className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold hover:bg-[#193B5E] transition-colors inline-flex items-center justify-center gap-2"
                     >
                       <CreditCard className="w-4 h-4" />
-                      {submitting
-                        ? 'Preparing Checkout...'
-                        : `Support with ₦${safeDisplayAmount.toLocaleString()}`}
-                    </button>
+                      Support via Paystack (₦{safeDisplayAmount.toLocaleString()})
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
                   )
-                ) : config?.paymentPageUrl ? (
-                  <a
-                    href={config.paymentPageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => {
-                      if (!validateSupportForm()) e.preventDefault();
-                    }}
-                    className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold hover:bg-[#193B5E] transition-colors inline-flex items-center justify-center gap-2"
-                  >
-                    <CreditCard className="w-4 h-4" />
-                    Support via Paystack (₦{safeDisplayAmount.toLocaleString()})
-                    <ExternalLink className="w-4 h-4" />
-                  </a>
-                ) : config?.bankTransfer ? (
+                )}
+
+                {config?.bankTransfer && (
                   <div className="space-y-3">
+                    {(config.paystackReady || config.paymentPageUrl) && (
+                      <p className="text-[11px] text-center font-medium text-[#6B7280] dark:text-slate-400">
+                        Or transfer directly from your bank app
+                      </p>
+                    )}
                     <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-2">
                       <p className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">
                         Transfer ₦{safeDisplayAmount.toLocaleString()} directly from your bank app
@@ -1120,7 +1157,9 @@ export default function SupportAndEarningsModal({
                       </a>
                     </div>
                   </div>
-                ) : (
+                )}
+
+                {!config?.paystackReady && !config?.paymentPageUrl && !config?.bankTransfer && (
                   <div className="space-y-2.5">
                     <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/70 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
                       <strong>Note:</strong> Clicking email does <strong>not</strong> transfer money. Online checkout or bank transfer details aren&apos;t connected yet—message the builder below to request payment details.
@@ -1155,7 +1194,7 @@ export default function SupportAndEarningsModal({
                     </div>
                     <p className="text-[11px] text-[#6B7280] dark:text-slate-400 flex items-center justify-center gap-1.5 text-center">
                       <ShieldCheck className="w-3.5 h-3.5 text-[#1E605A] dark:text-emerald-400 shrink-0" />
-                      Connect a Paystack link or bank account in environment settings to accept tips directly.
+                      Connect Paystack or bank transfer details in your environment variables to accept tips directly.
                     </p>
                   </div>
                 )}

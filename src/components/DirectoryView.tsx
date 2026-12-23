@@ -184,6 +184,8 @@ export default function DirectoryView({
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminNotice, setAdminNotice] = useState<string | null>(null);
+  const [confirmDeleteListingId, setConfirmDeleteListingId] = useState<string | null>(null);
   const [selectedDurationByReq, setSelectedDurationByReq] = useState<Record<string, number>>({});
   const [selectedRenewByListing, setSelectedRenewByListing] = useState<Record<string, number>>({});
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
@@ -357,15 +359,22 @@ export default function DirectoryView({
     }
   };
 
-  const handleDeleteListing = async (listingId: string) => {
+  const handleDeleteListing = async (listingId: string, listingName?: string) => {
     setBusyId(listingId);
     setAdminError(null);
+    setAdminNotice(null);
     try {
       await deletePartnerListing(listingId);
+      setConfirmDeleteListingId(null);
       if (selectedListingId === listingId) setSelectedListingId(null);
       await refreshListings();
+      setAdminNotice(
+        listingName
+          ? `"${listingName}" has been deleted from the Directory.`
+          : 'Published business deleted from the Directory.',
+      );
     } catch {
-      setAdminError('Could not delete listing.');
+      setAdminError('Could not delete this listing. Please make sure you are signed in with the admin account and try again.');
     } finally {
       setBusyId(null);
     }
@@ -462,6 +471,19 @@ export default function DirectoryView({
 
           {adminError && (
             <p className="text-xs text-red-700 dark:text-red-300">{adminError}</p>
+          )}
+          {adminNotice && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
+              <span>{adminNotice}</span>
+              <button
+                type="button"
+                onClick={() => setAdminNotice(null)}
+                aria-label="Dismiss notice"
+                className="text-emerald-700 dark:text-emerald-300 hover:opacity-75 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
 
           {showAdminPanel && (
@@ -716,6 +738,29 @@ export default function DirectoryView({
                                 </option>
                               ))}
                             </select>
+                            {(() => {
+                              if (expiry.status !== 'expiring' && expiry.status !== 'expired') return null;
+                              const listingPhone = normalizePartnerPhone(
+                                listing.whatsappPhone || listing.contactInfo,
+                              );
+                              if (!listingPhone) return null;
+                              const reminderText =
+                                expiry.status === 'expired'
+                                  ? `Hi ${listing.name}, your ChatOAU Campus Partner listing has expired and is currently hidden from students. Would you like to renew for another 1, 2, 3, or 6 months to go back live?`
+                                  : `Hi ${listing.name}, quick reminder that your ChatOAU Campus Partner listing is ${expiry.label.toLowerCase()}. Would you like to renew to keep your spot live without interruption?`;
+                              return (
+                                <a
+                                  href={`https://wa.me/${listingPhone.waDigits}?text=${encodeURIComponent(reminderText)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[32px] px-2.5 rounded-lg bg-[#1E605A] text-white text-xs font-semibold hover:bg-[#184E49] inline-flex items-center gap-1"
+                                  title="Send WhatsApp renewal reminder"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  Remind
+                                </a>
+                              );
+                            })()}
                             <button
                               type="button"
                               disabled={busyId === listing.id}
@@ -744,6 +789,37 @@ export default function DirectoryView({
                                 </>
                               )}
                             </button>
+                            {confirmDeleteListingId === listing.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyId === listing.id}
+                                  onClick={() => void handleDeleteListing(listing.id, listing.name)}
+                                  className="min-h-[32px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyId === listing.id}
+                                  onClick={() => setConfirmDeleteListingId(null)}
+                                  className="min-h-[32px] px-2.5 rounded-lg border border-[#0F2942]/15 dark:border-slate-700 text-xs font-medium text-[#6B7280] dark:text-slate-300 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyId === listing.id}
+                                onClick={() => setConfirmDeleteListingId(listing.id)}
+                                className="min-h-[32px] px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-xs font-semibold text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Delete
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -929,7 +1005,7 @@ export default function DirectoryView({
           onRenew={(days) => void handleRenew(selectedListing, days)}
           onToggleTier={() => void handleToggleTier(selectedListing)}
           onToggleActive={() => void handleToggleActive(selectedListing)}
-          onDelete={() => void handleDeleteListing(selectedListing.id)}
+          onDelete={() => void handleDeleteListing(selectedListing.id, selectedListing.name)}
           onCheckOnMap={(req) => {
             setSelectedListingId(null);
             onOpenMapRoute(req);
@@ -1274,6 +1350,7 @@ function AdminListingDetailModal({
   const phone = normalizePartnerPhone(listing.whatsappPhone || listing.contactInfo);
   const expiry = getPartnerExpiryState(listing.expiresAtDate);
   const expiryDate = formatReadableDate(listing.expiresAtDate);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   return (
     <div
@@ -1446,15 +1523,37 @@ function AdminListingDetailModal({
                 </>
               )}
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onDelete}
-              className="min-h-[38px] px-3 rounded-xl border border-red-200 dark:border-red-900 text-xs font-semibold text-red-600 dark:text-red-300 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Remove
-            </button>
+            {confirmingDelete ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onDelete}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Confirm Delete
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmingDelete(false)}
+                  className="min-h-[38px] px-3 rounded-xl border border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#6B7280] dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmingDelete(true)}
+                className="min-h-[38px] px-3 rounded-xl border border-red-200 dark:border-red-900 text-xs font-semibold text-red-600 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            )}
           </div>
         </div>
       </div>

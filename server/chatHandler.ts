@@ -590,17 +590,36 @@ Guidelines:
 - For campus transportation, always note that cash is not accepted on OAU shuttles/campus buses—students use prepaid ₦100 and ₦200 transport tickets bought at ticket stands (such as Main Gate and SUB).
 - When directions are requested, summarize the key route clearly (total walk time, starting GPS distance/landmark if available, main corridors, and whether a campus shuttle helps), knowing an interactive route card will also appear below your message.
 - Keep responses warm, concise, practical, and easy to scan on a smartphone (use short paragraphs or clean bullet points).
-- Formatting: Never output raw Markdown heading hashes (do NOT use #, ##, ###, ####), horizontal rule dividers (---, ***), or triple asterisks. For section labels, use a short bold line (**Section Title**) on its own line, followed by concise bullet points (- item). Leave a blank line before lists so replies look neat and easy to scan.
+- Formatting: Never output raw Markdown heading hashes (do NOT use #, ##, ###, ####), horizontal rule dividers (---, ***), backticks (\`), or triple asterisks. Always put a blank line before and after a short bold section label (**Section Title**) on its own line, and start every bullet point (- item) on its own new line. Never glue a bold heading directly onto the end of a sentence or onto a bullet dash.
+- Never leak internals: NEVER mention internal tool, function, or code names (such as findCampusPartners, lookupCampusPlace, getCampusDirections, locateNearestCampusPlace, getFresherResource, or getAcademicInfo) in your reply—even when talking to the builder. Refer to them in plain English instead (e.g., "the Campus Partners directory", "the campus map and place guide", "the Fresher's Guide").
 - Sponsored Partners: When active campus partners exist and match what the user asks about (restaurants, food, shawarma, suya, puff-puff, small chops, cakes, clothes/fashion, hangout & event venues, salons, hostels, printing, tutorials, services), call findCampusPartners and briefly mention matching Featured or Standard partners clearly marked as **(Sponsored)** alongside official OAU options. Never fabricate partner listings.
 - If a user asks about something outside the verified campus dataset (e.g., exact current semester dates or live fee figures), give helpful general guidance and explicitly advise confirming the latest memo on eportal.oauife.edu.ng or admissions.oauife.edu.ng.`;
 
 function sanitizeReplyFormatting(text: string): string {
-  return text
+  const friendlyToolNames: Record<string, string> = {
+    findCampusPartners: 'Campus Partners directory',
+    lookupCampusPlace: 'campus places directory',
+    getCampusDirections: 'campus directions guide',
+    locateNearestCampusPlace: 'nearby landmarks lookup',
+    getFresherResource: "Fresher's Guide",
+    getAcademicInfo: 'academic guide',
+  };
+
+  let cleaned = text;
+  for (const [toolName, label] of Object.entries(friendlyToolNames)) {
+    const regex = new RegExp('`?\\b' + toolName + '\\b`?', 'g');
+    cleaned = cleaned.replace(regex, label);
+  }
+
+  return cleaned
+    .replace(/`([^`\n]+)`/g, '$1')
     .replace(/^\s*#{1,6}\s+(.+)$/gm, (_match, heading: string) => {
       const cleanHeading = heading.replace(/[*_`#]+/g, '').trim();
       return cleanHeading ? `**${cleanHeading}**` : '';
     })
     .replace(/\*{3,}([^*\n]+)\*{3,}/g, '**$1**')
+    .replace(/([.:;!?])(\*\*[^*\n]{2,80}\*\*)/g, '$1\n\n$2')
+    .replace(/(\*\*[^*\n]{2,80}\*\*)\s*-\s+/g, '$1\n- ')
     .replace(/^\s*([-*_])\1{2,}\s*$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

@@ -210,11 +210,27 @@ type ParsedBlock =
   | { type: 'ol'; items: string[] }
   | { type: 'paragraph'; text: string };
 
-function parseFormattedBlocks(text: string): ParsedBlock[] {
-  const normalized = text
+function normalizeTextForDisplay(text: string): string {
+  return text
     .replace(/\r\n/g, '\n')
+    .replace(/([.:;!?])(\*\*[^*\n]{2,80}\*\*)/g, '$1\n\n$2')
+    .replace(/(\*\*[^*\n]{2,80}\*\*)\s*-\s+/g, '$1\n- ')
     .replace(/^\s*([-*_])\1{2,}\s*$/gm, '')
     .trim();
+}
+
+function formatTextForCopy(text: string): string {
+  return normalizeTextForDisplay(text)
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/\*{2,}([^*\n]+?)\*{2,}/g, '$1')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function parseFormattedBlocks(text: string): ParsedBlock[] {
+  const normalized = normalizeTextForDisplay(text);
 
   if (!normalized) return [];
 
@@ -806,11 +822,12 @@ export default function ChatAssistantView({
 
   const handleCopyMessage = async (msg: ChatMessage) => {
     try {
+      const textToCopy = msg.role === 'model' ? formatTextForCopy(msg.text) : msg.text;
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(msg.text);
+        await navigator.clipboard.writeText(textToCopy);
       } else {
         const ta = document.createElement('textarea');
-        ta.value = msg.text;
+        ta.value = textToCopy;
         ta.style.position = 'fixed';
         ta.style.opacity = '0';
         document.body.appendChild(ta);
