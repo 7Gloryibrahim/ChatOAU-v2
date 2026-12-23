@@ -18,7 +18,9 @@ console.error = (...args: unknown[]) => {
   }
 };
 
-registerSW({immediate: true});
+if (import.meta.env.PROD) {
+  registerSW({immediate: true});
+}
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>

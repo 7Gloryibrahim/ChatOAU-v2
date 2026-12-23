@@ -398,13 +398,15 @@ export default function App() {
     fetchedChatIdsRef.current.add(targetSessionId);
 
     try {
-      await persistChatMessage({
+      const persistPromise = persistChatMessage({
         uid: userProfile.uid,
         chatId: targetSessionId,
         title: nextTitle,
         isNewCloudChat,
         nextMessageCount: nextMessages.length,
         message: userMsg,
+      }).catch((err) => {
+        console.warn('Background user message save failed:', err);
       });
 
       const isFirstMessage = activeSession.messages.length === 0;
@@ -420,6 +422,7 @@ export default function App() {
           needsTitle: isFirstMessage,
         }),
       });
+      await persistPromise;
 
       const rawText = await response.text();
       let payload: {
@@ -566,23 +569,27 @@ export default function App() {
     fetchedChatIdsRef.current.add(targetSessionId);
 
     try {
-      if (!isNewCloudChat && removedIds.length > 0) {
-        await deleteChatMessagesAndUpdateThread({
+      const syncPromise = (async () => {
+        if (!isNewCloudChat && removedIds.length > 0) {
+          await deleteChatMessagesAndUpdateThread({
+            uid: userProfile.uid,
+            chatId: targetSessionId,
+            messageIdsToDelete: removedIds,
+            title: nextTitle,
+            remainingCount: prefixMessages.length,
+          });
+        }
+
+        await persistChatMessage({
           uid: userProfile.uid,
           chatId: targetSessionId,
-          messageIdsToDelete: removedIds,
           title: nextTitle,
-          remainingCount: prefixMessages.length,
+          isNewCloudChat,
+          nextMessageCount: nextMessages.length,
+          message: editedUserMsg,
         });
-      }
-
-      await persistChatMessage({
-        uid: userProfile.uid,
-        chatId: targetSessionId,
-        title: nextTitle,
-        isNewCloudChat,
-        nextMessageCount: nextMessages.length,
-        message: editedUserMsg,
+      })().catch((err) => {
+        console.warn('Background edit sync failed:', err);
       });
 
       const response = await fetch('/api/chat', {
@@ -596,6 +603,7 @@ export default function App() {
           needsTitle: targetIndex === 0,
         }),
       });
+      await syncPromise;
 
       const rawText = await response.text();
       let payload: {

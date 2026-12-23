@@ -51,7 +51,7 @@ export interface ChatRequestBody {
 }
 
 interface ChatAttachment {
-  type: 'route' | 'place' | 'fresher' | 'academic' | 'partner';
+  type: 'route' | 'place' | 'fresher' | 'academic' | 'partner' | 'sources';
   data: unknown;
 }
 
@@ -228,6 +228,23 @@ const findCampusPartnersDecl: FunctionDeclaration = {
   },
 };
 
+const searchOauUpdatesDecl: FunctionDeclaration = {
+  name: 'searchOauUpdates',
+  description:
+    'Search the live web for the latest official Obafemi Awolowo University (OAU) updates, academic calendar, resumption dates, vacation/closing dates, Christmas/New Year breaks, Registrar special releases or memos, exam schedules, registration deadlines, school fees, or campus news.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description:
+          'Focused search query including OAU/Obafemi Awolowo University and the relevant session/year (e.g., "OAU resumption date 2026/2027 Harmattan Christmas break memo").',
+      },
+    },
+    required: ['query'],
+  },
+};
+
 const functionDeclarations: FunctionDeclaration[] = [
   getCampusDirectionsDecl,
   locateNearestCampusPlaceDecl,
@@ -235,7 +252,246 @@ const functionDeclarations: FunctionDeclaration[] = [
   getFresherResourceDecl,
   getAcademicInfoDecl,
   findCampusPartnersDecl,
+  searchOauUpdatesDecl,
 ];
+
+function getTodayInLagos(): string {
+  try {
+    return new Intl.DateTimeFormat('en-NG', {
+      timeZone: 'Africa/Lagos',
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function getSafeWebUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isDirectLiveOauQuery(text: string): boolean {
+  const q = text.trim().toLowerCase();
+  if (!q || q.length < 6) return false;
+  if (/(who built|who made|who created|your builder|directions?|walk from|how do i get to|nearest|where am i|gpa|cgpa|shawarma|suya|puff-?puff|salon|printing)/i.test(q)) {
+    return false;
+  }
+  return /\b(resum\w*|vacat\w*|closing date|close for|school close|holiday\w*|christmas|new year|mid-?semester break|academic calendar|special release|registrar|memo|official letter|announcement\w*|strike|asuu|deadline\w*|exam date\w*|exam timetable|matriculat\w*|convocat\w*|school fees?|tuition|acceptance fee|post-?utme|cut-?off|admission list|latest news|latest update|when (?:are|do|did|will) we|when is oau)\b/i.test(q);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .trim();
+}
+
+interface LiveNewsItem {
+  title: string;
+  pubDate: string;
+  sourceName?: string;
+  url: string;
+}
+
+async function fetchLiveOauNewsItems(query: string): Promise<LiveNewsItem[]> {
+  try {
+    const searchQuery = `${query} Obafemi Awolowo University OAU`;
+    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}&hl=en-NG&gl=NG&ceid=NG:en`;
+    const response = await fetch(rssUrl, {
+      signal: AbortSignal.timeout(3500),
+      headers: { 'User-Agent': 'ChatOAU/1.0' },
+    });
+    if (!response.ok) return [];
+    const xml = await response.text();
+    const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 8);
+    const items: LiveNewsItem[] = [];
+    for (const m of matches) {
+      const block = m[1];
+      const title = decodeXmlEntities(block.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? '');
+      const pubDate = decodeXmlEntities(block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] ?? '');
+      const rawLink = decodeXmlEntities(block.match(/<link>([\s\S]*?)<\/link>/)?.[1] ?? '');
+      const sourceMatch = block.match(/<source(?:\s+url="([^"]+)")?[^>]*>([\s\S]*?)<\/source>/);
+      const sourceUrl = sourceMatch?.[1] ? getSafeWebUrl(sourceMatch[1]) : null;
+      const sourceName = sourceMatch?.[2] ? decodeXmlEntities(sourceMatch[2]) : undefined;
+      const safeLink = getSafeWebUrl(rawLink) ?? sourceUrl;
+      if (title && safeLink) {
+        items.push({
+          title: title.slice(0, 140),
+          pubDate: pubDate.slice(0, 22),
+          sourceName,
+          url: safeLink,
+        });
+      }
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function appendSourcesAttachment(
+  attachments: ChatAttachment[],
+  candidates: Array<{ title?: string; url: string }>,
+): Array<{ title?: string; url: string }> {
+  const deduped: Array<{ title?: string; url: string }> = [];
+  const seen = new Set<string>();
+  for (const s of candidates) {
+    const safeUrl = getSafeWebUrl(s.url);
+    if (!safeUrl || seen.has(safeUrl)) continue;
+    seen.add(safeUrl);
+    deduped.push({
+      title: s.title?.trim() ? s.title.trim().slice(0, 90) : undefined,
+      url: safeUrl,
+    });
+    if (deduped.length >= 4) break;
+  }
+
+  if (deduped.length > 0) {
+    const existing = attachments.find((a) => a.type === 'sources') as
+      | { type: 'sources'; data: { sources: Array<{ title?: string; url: string }> } }
+      | undefined;
+    if (existing) {
+      for (const s of deduped) {
+        if (existing.data.sources.length >= 4) break;
+        if (!existing.data.sources.some((prev) => prev.url === s.url)) {
+          existing.data.sources.push(s);
+        }
+      }
+    } else {
+      attachments.push({ type: 'sources', data: { sources: deduped } });
+    }
+  }
+  return deduped;
+}
+
+const VERIFIED_OAU_2026_2027_CALENDAR = `Verified OAU 2026/2027 Academic Calendar & Registrar Special Release (checked Dec 2026 — always prefer any NEWER official release from the live headlines below):
+- Harmattan Freshers arrival: Oct 31, 2026 (Admin, Arts, EDM, Education, Law, Social Sciences) & Nov 1, 2026 (Agri, Basic Med, Clinical, Computing, Dentistry, Nursing, Pharmacy, Science, Tech).
+- Returning students resumed: Nov 15, 2026; Harmattan lectures began: Nov 16, 2026.
+- End-of-Year / Christmas Break (Registrar Special Release signed by K. A. Bakare): Academic activities for the year concluded on Tuesday, December 22, 2026, starting the student end-of-year break immediately.
+- January 2027 return: Original calendar mapped mid-semester assessments/activities for Jan 4–9, 2027 following the New Year break; advise confirming exact lecture return notice on [OAU Website](https://oauife.edu.ng) or [OAU ePortal](https://eportal.oauife.edu.ng).
+- Inter-semester / Rain Semester break: April 5–17, 2027 (2 weeks).
+- Rain Semester resumption: April 17, 2027; lectures begin April 19, 2027.`;
+
+async function runLiveOauSearch(
+  ai: GoogleGenAI,
+  rawQuery: string,
+  todayLabel: string,
+  attachments: ChatAttachment[],
+  options?: { userQuestion?: string; isFollowUpTurn?: boolean },
+): Promise<Record<string, unknown>> {
+  const query = rawQuery.trim().slice(0, 240);
+  if (!query) {
+    return {
+      found: false,
+      message: 'No search query provided for OAU updates.',
+    };
+  }
+
+  const questionText = options?.userQuestion?.trim() || query;
+  try {
+    const newsItems = await fetchLiveOauNewsItems(questionText);
+    const liveHeadlinesBlock =
+      newsItems.length > 0
+        ? newsItems
+            .map((item) => `- [${item.pubDate || 'Recent'}] ${item.title} (${item.sourceName || 'News'})`)
+            .join('\n')
+        : '- No newer headline returned in the live news feed right now.';
+
+    const sourcesInput: Array<{ title?: string; url: string }> = [
+      ...newsItems.slice(0, 3).map((item) => ({
+        title: item.sourceName ? `${item.sourceName}: ${item.title}` : item.title,
+        url: item.url,
+      })),
+      { title: 'OAU Official Website', url: 'https://oauife.edu.ng' },
+      { title: 'OAU ePortal', url: 'https://eportal.oauife.edu.ng' },
+    ];
+    const sources = appendSourcesAttachment(attachments, sourcesInput);
+
+    const prompt = [
+      `Today in Ile-Ife, Nigeria: ${todayLabel}.`,
+      options?.isFollowUpTurn
+        ? 'Ongoing chat: do NOT greet the user; answer immediately.'
+        : 'Answer directly without unnecessary filler.',
+      `Student question: "${questionText}"`,
+      '',
+      VERIFIED_OAU_2026_2027_CALENDAR,
+      '',
+      'Live Nigerian news headlines fetched right now (use any NEWER matching official update if present):',
+      liveHeadlinesBlock,
+      '',
+      'Instructions: Start with a direct 1-2 sentence answer comparing dates against today (clearly saying what has ALREADY PASSED vs what is UPCOMING). Organize cleanly with short **Bold Section Headers** and brief single-line bullets (- item). Include clickable official links like [OAU Website](https://oauife.edu.ng) and [OAU ePortal](https://eportal.oauife.edu.ng). Never invent dates not listed above, and never mention internal feeds or snapshots.',
+    ].join('\n');
+
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          systemInstruction:
+            'You are ChatOAU, the warm, concise AI campus companion for Obafemi Awolowo University (OAU), Ile-Ife. Format cleanly for mobile. Never use #, ---, or backticks.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        },
+      }),
+      7000,
+      'Live OAU summary',
+    );
+
+    const summary = (response.text ?? '').trim();
+    if (!summary) {
+      return {
+        found: false,
+        message: 'Could not generate a response for that OAU update right now.',
+      };
+    }
+
+    return {
+      found: true,
+      checkedDate: todayLabel,
+      summary,
+      sources,
+    };
+  } catch (error) {
+    console.warn('ChatOAU live OAU search failed:', error instanceof Error ? error.message : error);
+    return {
+      found: false,
+      message:
+        'Live update check could not be completed right now. Advise the student to confirm the latest official release on https://oauife.edu.ng or https://eportal.oauife.edu.ng.',
+    };
+  }
+}
 
 function isCurrentLocationQuery(q: string): boolean {
   const norm = q.trim().toLowerCase();
@@ -590,10 +846,17 @@ Guidelines:
 - For campus transportation, always note that cash is not accepted on OAU shuttles/campus buses—students use prepaid ₦100 and ₦200 transport tickets bought at ticket stands (such as Main Gate and SUB).
 - When directions are requested, summarize the key route clearly (total walk time, starting GPS distance/landmark if available, main corridors, and whether a campus shuttle helps), knowing an interactive route card will also appear below your message.
 - Keep responses warm, concise, practical, and easy to scan on a smartphone (use short paragraphs or clean bullet points).
-- Formatting: Never output raw Markdown heading hashes (do NOT use #, ##, ###, ####), horizontal rule dividers (---, ***), backticks (\`), or triple asterisks. Always put a blank line before and after a short bold section label (**Section Title**) on its own line, and start every bullet point (- item) on its own new line. Never glue a bold heading directly onto the end of a sentence or onto a bullet dash.
-- Never leak internals: NEVER mention internal tool, function, or code names (such as findCampusPartners, lookupCampusPlace, getCampusDirections, locateNearestCampusPlace, getFresherResource, or getAcademicInfo) in your reply—even when talking to the builder. Refer to them in plain English instead (e.g., "the Campus Partners directory", "the campus map and place guide", "the Fresher's Guide").
+- Organization & Formatting (very important):
+  - Start immediately with a direct 1–2 sentence answer.
+  - Break longer answers into 2–4 short sections. Put each section title as a bold line (**Section Name**) on its own line with a blank line before it.
+  - Use clean bullet points (- item) or numbered steps (1. item) with ONE item per line. Keep each bullet to 1–2 short lines. Never cram multiple points into one big paragraph.
+  - For helpful reminders or warnings, put them on a single line starting with **Tip:** or **Note:**.
+  - Never output raw Markdown heading hashes (#, ##, ###), horizontal rule dividers (---, ***), backticks (\`), or triple asterisks.
+- Clickable Official Links: Whenever you mention an official OAU portal or government site, ALWAYS write it as a full clickable link with https:// (for example: [OAU ePortal](https://eportal.oauife.edu.ng), [OAU Admissions Portal](https://admissions.oauife.edu.ng), [OAU Website](https://oauife.edu.ng), or [JAMB eFacility](https://efacility.jamb.gov.ng)).
+- Live Campus Updates & Dates: You have access to a live OAU web search tool and you know today's exact date in Ile-Ife, Nigeria (provided in the silent context banner). Whenever a student asks about resumption dates, closing/vacation dates, holiday or mid-semester breaks, academic calendar schedules, Registrar memos/special releases, exam timetables, registration deadlines, school fees, strikes, or recent campus announcements, ALWAYS call searchOauUpdates first (never say you don't have current semester dates without searching). Compare the dates found against today's date so you clearly tell them what has already passed and what is coming up next, and link to official portals such as [OAU Website](https://oauife.edu.ng) or [OAU ePortal](https://eportal.oauife.edu.ng).
+- Never leak internals: NEVER mention internal tool, function, or code names (such as findCampusPartners, lookupCampusPlace, getCampusDirections, locateNearestCampusPlace, getFresherResource, getAcademicInfo, or searchOauUpdates) in your reply—even when talking to the builder. Refer to them in plain English instead (e.g., "the Campus Partners directory", "the campus map and place guide", "the Fresher's Guide", "latest official OAU updates").
 - Sponsored Partners: When active campus partners exist and match what the user asks about (restaurants, food, shawarma, suya, puff-puff, small chops, cakes, clothes/fashion, hangout & event venues, salons, hostels, printing, tutorials, services), call findCampusPartners and briefly mention matching Featured or Standard partners clearly marked as **(Sponsored)** alongside official OAU options. Never fabricate partner listings.
-- If a user asks about something outside the verified campus dataset (e.g., exact current semester dates or live fee figures), give helpful general guidance and explicitly advise confirming the latest memo on eportal.oauife.edu.ng or admissions.oauife.edu.ng.`;
+- If live search finds conflicting notices (for example, an older calendar date overridden by a newer Registrar special release), clearly highlight the latest official release first and advise confirming final notices on [OAU ePortal](https://eportal.oauife.edu.ng) or [OAU Website](https://oauife.edu.ng).`;
 
 function sanitizeReplyFormatting(text: string): string {
   const friendlyToolNames: Record<string, string> = {
@@ -603,6 +866,7 @@ function sanitizeReplyFormatting(text: string): string {
     locateNearestCampusPlace: 'nearby landmarks lookup',
     getFresherResource: "Fresher's Guide",
     getAcademicInfo: 'academic guide',
+    searchOauUpdates: 'latest OAU updates',
   };
 
   let cleaned = text;
@@ -618,8 +882,10 @@ function sanitizeReplyFormatting(text: string): string {
       return cleanHeading ? `**${cleanHeading}**` : '';
     })
     .replace(/\*{3,}([^*\n]+)\*{3,}/g, '**$1**')
-    .replace(/([.:;!?])(\*\*[^*\n]{2,80}\*\*)/g, '$1\n\n$2')
-    .replace(/(\*\*[^*\n]{2,80}\*\*)\s*-\s+/g, '$1\n- ')
+    .replace(/([.:;!?])(\s*\*\*[^*\n]{2,80}\*\*)/g, '$1\n\n$2')
+    .replace(/(\*\*[^*\n]{2,80}\*\*)\s*[-•]\s+/g, '$1\n- ')
+    .replace(/([.:;!?])\s*-\s+(?=[A-Z*])/g, '$1\n- ')
+    .replace(/([.:;!?])\s+(\d+[.)]\s+[A-Z*])/g, '$1\n$2')
     .replace(/^\s*([-*_])\1{2,}\s*$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -706,6 +972,7 @@ function toOpenAiTools() {
 async function runOpenAiCompatibleChat(
   config: { apiKey: string; baseUrl: string; model: string },
   messages: Array<{ role: 'user' | 'model'; text: string }>,
+  todayBanner: string,
   gpsBanner: string,
   userBanner: string,
   contextNote: string | undefined,
@@ -723,6 +990,7 @@ async function runOpenAiCompatibleChat(
         };
       }
       const prefixes = [
+        todayBanner,
         userBanner,
         gpsBanner,
         contextNote ? `[Attached Campus Context: ${contextNote}]` : '',
@@ -815,7 +1083,14 @@ async function runOpenAiCompatibleChat(
       } catch {
         parsedArgs = {};
       }
-      const result = executeToolCall(tc.function.name, parsedArgs, attachments, userLocation, partnerListings);
+      const result =
+        tc.function.name === 'searchOauUpdates'
+          ? {
+              found: false,
+              message:
+                'Live web search is unavailable with the current AI provider. Advise the student to confirm the latest official release on https://oauife.edu.ng or https://eportal.oauife.edu.ng.',
+            }
+          : executeToolCall(tc.function.name, parsedArgs, attachments, userLocation, partnerListings);
       openAiMessages.push({
         role: 'tool',
         tool_call_id: tc.id,
@@ -903,9 +1178,9 @@ function isTransientError(parsed: ParsedGeminiError): boolean {
 }
 
 const GEMINI_MODEL_CANDIDATES = [
-  'gemini-helium',
   'gemini-3.5-flash-lite',
   'gemini-4-hydrogen',
+  'gemini-helium',
 ] as const;
 
 type GeminiModelId = (typeof GEMINI_MODEL_CANDIDATES)[number];
@@ -942,33 +1217,41 @@ async function generateTopicTitle(
     ? `Context: ${contextNote}\nMessage: ${firstUserText.slice(0, 400)}`
     : firstUserText.slice(0, 400);
 
-  const titleModels = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+  const titleModels = ['gemini-3.5-flash-lite'] as const;
   for (const model of titleModels) {
     try {
-      const result = await ai.models.generateContent({
-        model,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `Create a short, clear conversation topic title (3 to 6 words) summarizing what the student is asking. Use Title Case. Do not copy their whole sentence verbatim; rephrase it cleanly like ChatGPT history titles. Return ONLY the title text, with no quotes, emojis, markdown, or trailing punctuation.\n\n${promptInput}`,
-              },
-            ],
+      const result = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Create a short, clear conversation topic title (3 to 6 words) summarizing what the student is asking. Use Title Case. Do not copy their whole sentence verbatim; rephrase it cleanly like ChatGPT history titles. Return ONLY the title text, with no quotes, emojis, markdown, or trailing punctuation.\n\n${promptInput}`,
+                },
+              ],
+            },
+          ],
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            maxOutputTokens: 32,
           },
-        ],
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          maxOutputTokens: 32,
-        },
-      });
+        }),
+        2500,
+        'Topic title generation',
+      );
       const candidate = sanitizeGeneratedTitle(result.text ?? '');
       if (candidate) return candidate;
     } catch {
-      // Non-critical; try next fast model or fall back silently
+      // Non-critical; fall back silently
     }
   }
   return null;
+}
+
+function getFastThinkingLevel(model: GeminiModelId): ThinkingLevel {
+  return model === 'gemini-4-hydrogen' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL;
 }
 
 async function generateWithRetry(
@@ -981,28 +1264,40 @@ async function generateWithRetry(
     const attemptsForModel = model === preferredModels[0] ? 2 : 1;
     for (let attempt = 1; attempt <= attemptsForModel; attempt += 1) {
       try {
-        const response = await ai.models.generateContent({
-          ...baseParams,
-          model,
-        });
+        const response = await withTimeout(
+          ai.models.generateContent({
+            ...baseParams,
+            model,
+            config: {
+              ...baseParams.config,
+              thinkingConfig: { thinkingLevel: getFastThinkingLevel(model) },
+            },
+          }),
+          10000,
+          `Model ${model}`,
+        );
         return { response, model };
       } catch (error) {
         lastError = error;
         const parsed = parseGeminiError(error);
+        const isTimeout = parsed.message.toLowerCase().includes('timed out');
         if (isAuthOrBadRequestError(parsed)) {
           throw error;
         }
         const canFallback =
-          isTransientError(parsed) || parsed.status === 404 || parsed.apiStatus === 'NOT_FOUND';
+          isTimeout ||
+          isTransientError(parsed) ||
+          parsed.status === 404 ||
+          parsed.apiStatus === 'NOT_FOUND';
         if (!canFallback) {
           throw error;
         }
-        if (isTransientError(parsed) && attempt < attemptsForModel) {
+        if (!isTimeout && isTransientError(parsed) && attempt < attemptsForModel) {
           await sleep(250 * attempt);
           continue;
         }
         console.warn(
-          `ChatOAU model ${model} returned ${parsed.status} (${parsed.reason || parsed.apiStatus || 'transient'}); trying fallback.`,
+          `ChatOAU model ${model} returned ${isTimeout ? 'TIMEOUT' : parsed.status} (${parsed.reason || parsed.apiStatus || 'transient'}); trying fallback.`,
         );
         break;
       }
@@ -1029,6 +1324,9 @@ export async function handleChatRequest(
       return { status: 400, body: { error: 'Messages array is required.' } };
     }
 
+    const todayLabel = getTodayInLagos();
+    const todayBanner = `[Today in Ile-Ife, Nigeria: ${todayLabel}. Use this date silently to tell what has already passed vs what is upcoming when checking OAU calendars, resumption dates, breaks, exams, or deadlines.]`;
+
     const isFollowUpTurn = messages.some((m) => m.role === 'model');
     const cleanUserName =
       typeof userName === 'string'
@@ -1051,6 +1349,7 @@ export async function handleChatRequest(
       return await runOpenAiCompatibleChat(
         openAiConfig,
         messages,
+        todayBanner,
         gpsBanner,
         userBanner,
         contextNote,
@@ -1080,7 +1379,7 @@ export async function handleChatRequest(
       };
     }
 
-    const contents: Content[] = messages.slice(-14).map((m, idx, arr) => {
+    const contents: Content[] = messages.slice(-10).map((m, idx, arr) => {
       const isLastUser = idx === arr.length - 1 && m.role === 'user';
       if (!isLastUser) {
         return {
@@ -1089,6 +1388,7 @@ export async function handleChatRequest(
         };
       }
       const prefixes = [
+        todayBanner,
         userBanner,
         gpsBanner,
         contextNote ? `[Attached Campus Context: ${contextNote}]` : '',
@@ -1104,17 +1404,43 @@ export async function handleChatRequest(
     const attachments: ChatAttachment[] = [];
 
     const firstUserMsgText = messages.find((m) => m.role === 'user')?.text ?? '';
+    const latestUserMsgText =
+      [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
     const titlePromise =
       needsTitle && firstUserMsgText
         ? generateTopicTitle(ai, firstUserMsgText, contextNote)
         : Promise.resolve(null);
+
+    const resolveTitleFast = () =>
+      Promise.race([titlePromise, sleep(800).then(() => null)]);
+
+    // Fast 1-hop path for live OAU date/calendar/memo questions (saves 2 extra LLM round-trips)
+    if (latestUserMsgText && isDirectLiveOauQuery(latestUserMsgText)) {
+      const directSearch = await runLiveOauSearch(
+        ai,
+        `Obafemi Awolowo University OAU Ile-Ife ${latestUserMsgText}`,
+        todayLabel,
+        attachments,
+        { userQuestion: latestUserMsgText, isFollowUpTurn },
+      );
+      if (directSearch.found === true && typeof directSearch.summary === 'string' && directSearch.summary.trim()) {
+        const suggestedTitle = await resolveTitleFast();
+        return {
+          status: 200,
+          body: {
+            reply: sanitizeReplyFormatting(directSearch.summary),
+            attachments,
+            ...(suggestedTitle ? { suggestedTitle } : {}),
+          },
+        };
+      }
+    }
 
     const firstTurn = await generateWithRetry(ai, {
       contents,
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
         tools: [{ functionDeclarations }],
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
     let currentResponse = firstTurn.response;
@@ -1128,27 +1454,58 @@ export async function handleChatRequest(
 
     while (currentResponse.functionCalls && currentResponse.functionCalls.length > 0 && loopGuard < 4) {
       loopGuard += 1;
+      const calls = currentResponse.functionCalls;
       const modelContent = currentResponse.candidates?.[0]?.content;
       if (modelContent) {
         workingContents.push(modelContent);
       }
 
-      const functionResponseParts = currentResponse.functionCalls.map((call) => {
-        const result = executeToolCall(
-          call.name ?? '',
-          (call.args as Record<string, unknown>) ?? {},
-          attachments,
-          userLocation,
-          partnerListings,
-        );
+      const onlyLiveSearch = calls.length === 1 && calls[0].name === 'searchOauUpdates';
+      const toolResults = await Promise.all(
+        calls.map(async (call) => {
+          const args = (call.args as Record<string, unknown>) ?? {};
+          const result =
+            call.name === 'searchOauUpdates'
+              ? await runLiveOauSearch(ai, String(args.query ?? ''), todayLabel, attachments, {
+                  userQuestion: latestUserMsgText,
+                  isFollowUpTurn,
+                })
+              : executeToolCall(
+                  call.name ?? '',
+                  args,
+                  attachments,
+                  userLocation,
+                  partnerListings,
+                );
+          return { call, result };
+        }),
+      );
+
+      // Skip a redundant Turn 2 rewrite when the fast grounded search already answered cleanly
+      if (
+        onlyLiveSearch &&
+        toolResults[0]?.result.found === true &&
+        typeof toolResults[0]?.result.summary === 'string' &&
+        toolResults[0].result.summary.trim()
+      ) {
+        const suggestedTitle = await resolveTitleFast();
         return {
-          functionResponse: {
-            id: call.id,
-            name: call.name ?? '',
-            response: result,
+          status: 200,
+          body: {
+            reply: sanitizeReplyFormatting(toolResults[0].result.summary),
+            attachments,
+            ...(suggestedTitle ? { suggestedTitle } : {}),
           },
         };
-      });
+      }
+
+      const functionResponseParts = toolResults.map(({ call, result }) => ({
+        functionResponse: {
+          id: call.id,
+          name: call.name ?? '',
+          response: result,
+        },
+      }));
 
       workingContents.push({
         role: 'user',
@@ -1162,7 +1519,6 @@ export async function handleChatRequest(
           config: {
             systemInstruction: SYSTEM_INSTRUCTION,
             tools: [{ functionDeclarations }],
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         },
         activeModels,
@@ -1170,7 +1526,7 @@ export async function handleChatRequest(
       currentResponse = nextTurn.response;
     }
 
-    const [suggestedTitle] = await Promise.all([titlePromise]);
+    const suggestedTitle = await resolveTitleFast();
     const replyText = sanitizeReplyFormatting(
       currentResponse.text?.trim() ||
         'I found the campus details for you in the attached card below.',

@@ -75,12 +75,20 @@ export interface PartnerAttachment {
   };
 }
 
+export interface SourcesAttachment {
+  type: 'sources';
+  data: {
+    sources: Array<{ title?: string; url: string }>;
+  };
+}
+
 export type ChatAttachment =
   | RouteAttachment
   | PlaceAttachment
   | FresherAttachment
   | AcademicAttachment
-  | PartnerAttachment;
+  | PartnerAttachment
+  | SourcesAttachment;
 
 export interface ChatMessage {
   id: string;

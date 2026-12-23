@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Compass,
   Copy,
+  ExternalLink,
   Footprints,
   Globe,
   GraduationCap,
@@ -164,18 +165,120 @@ const QUICK_PROMPTS = [
   },
 ];
 
+function toSafeHttpUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!parsed.hostname.includes('.')) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function renderExternalAnchor(href: string, label: string, key: string) {
+  return (
+    <a
+      key={key}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-[#0F2942] dark:text-amber-300 underline decoration-[#C89B2B] decoration-[1.5px] underline-offset-2 font-medium hover:opacity-80 inline-flex items-baseline gap-0.5 break-all"
+    >
+      <span>{label}</span>
+      <ExternalLink className="w-3 h-3 shrink-0 self-center opacity-75" aria-hidden="true" />
+    </a>
+  );
+}
+
+// Matches [Label](url), full https?:// URLs, or bare official/Nigerian university domains (e.g. eportal.oauife.edu.ng)
+const INLINE_LINK_REGEX =
+  /(\[[^\]\n]+\]\((?:https?:\/\/)?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s)]*)?\)|https?:\/\/[^\s<>()]+|\b(?:[a-zA-Z0-9-]+\.)*(?:oauife\.edu\.ng|edu\.ng|gov\.ng|nysc\.org\.ng)(?:\/[^\s<>()]*)?)/gi;
+
+function renderTextWithLinks(text: string, keyPrefix: string) {
+  const cleanPlain = text
+    .replace(/\*{2,}/g, '')
+    .replace(/(^|\s)\*(?=\s|$)/g, '$1')
+    .replace(/\*+/g, '');
+
+  const nodes: ReactNode[] = [];
+  let lastIndex = 0;
+  let matchIndex = 0;
+  INLINE_LINK_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = INLINE_LINK_REGEX.exec(cleanPlain)) !== null) {
+    const start = match.index;
+    let raw = match[0];
+
+    if (start > lastIndex) {
+      nodes.push(<span key={`${keyPrefix}-t-${matchIndex}`}>{cleanPlain.slice(lastIndex, start)}</span>);
+    }
+
+    // Handle markdown link: [Label](url)
+    const mdMatch = raw.match(/^\[([^\]\n]+)\]\(([^)\s]+)\)$/);
+    if (mdMatch) {
+      const label = mdMatch[1].trim();
+      const safeHref = toSafeHttpUrl(mdMatch[2]);
+      if (safeHref) {
+        nodes.push(renderExternalAnchor(safeHref, label, `${keyPrefix}-l-${matchIndex}`));
+      } else {
+        nodes.push(<span key={`${keyPrefix}-t2-${matchIndex}`}>{label}</span>);
+      }
+      lastIndex = start + raw.length;
+      matchIndex += 1;
+      continue;
+    }
+
+    // Strip trailing sentence punctuation from bare/full URLs
+    let trailing = '';
+    while (raw.length > 0 && /[.,;:!?)]$/.test(raw)) {
+      trailing = raw.slice(-1) + trailing;
+      raw = raw.slice(0, -1);
+    }
+
+    const safeHref = toSafeHttpUrl(raw);
+    if (safeHref) {
+      const displayLabel = raw.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+      nodes.push(renderExternalAnchor(safeHref, displayLabel, `${keyPrefix}-l-${matchIndex}`));
+      if (trailing) {
+        nodes.push(<span key={`${keyPrefix}-tr-${matchIndex}`}>{trailing}</span>);
+      }
+    } else {
+      nodes.push(<span key={`${keyPrefix}-raw-${matchIndex}`}>{match[0]}</span>);
+    }
+
+    lastIndex = start + match[0].length;
+    matchIndex += 1;
+  }
+
+  if (lastIndex < cleanPlain.length) {
+    nodes.push(<span key={`${keyPrefix}-end`}>{cleanPlain.slice(lastIndex)}</span>);
+  }
+
+  return nodes.length > 0 ? nodes : cleanPlain;
+}
+
 function renderFormattedLine(line: string, keyPrefix: string) {
   const cleanedLine = line
     .replace(/^\s*#{1,6}\s+/, '')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\*{3,}([^*\n]+?)\*{3,}/g, '**$1**');
 
-  // Parse **bold**, __bold__, *italic*, and _italic_ cleanly without leaking raw markers
-  const tokenRegex = /(\*\*[^*\n]+?\*\*|__[^_\n]+?__|\*[^*\s][^*\n]*?\*|(?<!\w)_[^_\s][^_\n]*?_(?!\w))/g;
+  // Protect markdown links first so underscores inside URLs never trigger italics
+  const tokenRegex =
+    /(\[[^\]\n]+\]\((?:https?:\/\/)?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s)]*)?\)|\*\*[^*\n]+?\*\*|__[^_\n]+?__|\*[^*\s][^*\n]*?\*|(?<!\w)_[^_\s][^_\n]*?_(?!\w))/g;
   const parts = cleanedLine.split(tokenRegex);
 
   return parts.map((seg, idx) => {
     if (!seg) return null;
+
+    if (/^\[[^\]\n]+\]\([^)\s]+\)$/.test(seg)) {
+      return <span key={`${keyPrefix}-md-${idx}`}>{renderTextWithLinks(seg, `${keyPrefix}-md-${idx}`)}</span>;
+    }
+
     if (
       (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) ||
       (seg.startsWith('__') && seg.endsWith('__') && seg.length > 4)
@@ -183,10 +286,11 @@ function renderFormattedLine(line: string, keyPrefix: string) {
       const inner = seg.slice(2, -2).replace(/\*+/g, '').replace(/^#+\s*/, '');
       return (
         <strong key={`${keyPrefix}-${idx}`} className="font-semibold text-[#0F2942] dark:text-white">
-          {inner}
+          {renderTextWithLinks(inner, `${keyPrefix}-b-${idx}`)}
         </strong>
       );
     }
+
     if (
       (seg.startsWith('*') && seg.endsWith('*') && seg.length > 2) ||
       (seg.startsWith('_') && seg.endsWith('_') && seg.length > 2)
@@ -194,13 +298,12 @@ function renderFormattedLine(line: string, keyPrefix: string) {
       const inner = seg.slice(1, -1).replace(/\*+/g, '');
       return (
         <em key={`${keyPrefix}-${idx}`} className="italic text-[#374151] dark:text-slate-200">
-          {inner}
+          {renderTextWithLinks(inner, `${keyPrefix}-i-${idx}`)}
         </em>
       );
     }
-    // Strip any leftover unmatched markdown asterisks or leading hashes
-    const plain = seg.replace(/\*{2,}/g, '').replace(/(^|\s)\*(?=\s|$)/g, '$1').replace(/\*+/g, '');
-    return <span key={`${keyPrefix}-${idx}`}>{plain}</span>;
+
+    return <span key={`${keyPrefix}-${idx}`}>{renderTextWithLinks(seg, `${keyPrefix}-p-${idx}`)}</span>;
   });
 }
 
@@ -208,19 +311,24 @@ type ParsedBlock =
   | { type: 'heading'; text: string }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
+  | { type: 'callout'; label: string; text: string }
   | { type: 'paragraph'; text: string };
 
 function normalizeTextForDisplay(text: string): string {
   return text
     .replace(/\r\n/g, '\n')
-    .replace(/([.:;!?])(\*\*[^*\n]{2,80}\*\*)/g, '$1\n\n$2')
-    .replace(/(\*\*[^*\n]{2,80}\*\*)\s*-\s+/g, '$1\n- ')
+    .replace(/([.:;!?])(\s*\*\*[^*\n]{2,80}\*\*)/g, '$1\n\n$2')
+    .replace(/(\*\*[^*\n]{2,80}\*\*)\s*[-•]\s+/g, '$1\n- ')
+    .replace(/([.:;!?])\s*-\s+(?=[A-Z*])/g, '$1\n- ')
+    .replace(/([.:;!?])\s+(\d+[.)]\s+[A-Z*])/g, '$1\n$2')
     .replace(/^\s*([-*_])\1{2,}\s*$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 function formatTextForCopy(text: string): string {
   return normalizeTextForDisplay(text)
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, '$1 ($2)')
     .replace(/`([^`\n]+)`/g, '$1')
     .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/\*{2,}([^*\n]+?)\*{2,}/g, '$1')
@@ -273,11 +381,25 @@ function parseFormattedBlocks(text: string): ParsedBlock[] {
     }
 
     // Standalone bold line treated cleanly as a section label (e.g. "**Shuttle Tip**" or "**Opening Hours:**")
-    if (/^\*\*[^*\n]{2,80}\*\*$/.test(trimmed)) {
+    if (/^\*\*[^*\n]{2,80}\*\*:?$/.test(trimmed)) {
       flushLists();
       blocks.push({
         type: 'heading',
-        text: trimmed.slice(2, -2).trim(),
+        text: trimmed.replace(/^\*\*|\*\*:?$/g, '').replace(/:$/, '').trim(),
+      });
+      continue;
+    }
+
+    // Tip / Note / Important callout line
+    const calloutMatch = trimmed.match(
+      /^(?:\*\*)?(Tip|Quick Tip|Note|Important|Reminder|Heads up)\s*:(?:\*\*)?\s+(.+)$/i,
+    );
+    if (calloutMatch) {
+      flushLists();
+      blocks.push({
+        type: 'callout',
+        label: calloutMatch[1],
+        text: calloutMatch[2].trim(),
       });
       continue;
     }
@@ -315,24 +437,40 @@ function parseFormattedBlocks(text: string): ParsedBlock[] {
 function FormattedResponseText({ text }: { text: string }) {
   const blocks = parseFormattedBlocks(text);
   return (
-    <div className="space-y-2 text-[15px] leading-relaxed text-[#1F2937] dark:text-slate-200">
+    <div className="space-y-3 text-[15px] leading-[1.65] text-[#1F2937] dark:text-slate-200">
       {blocks.map((block, blockIdx) => {
         if (block.type === 'heading') {
           return (
             <h4
               key={blockIdx}
-              className="font-semibold text-[#0F2942] dark:text-amber-300 text-[15px] pt-1.5 first:pt-0"
+              className={`font-semibold text-[#0F2942] dark:text-amber-300 text-[14.5px] tracking-tight ${
+                blockIdx > 0 ? 'pt-3 mt-1 border-t border-[#0F2942]/8 dark:border-slate-800/80' : ''
+              }`}
             >
               {block.text}
             </h4>
           );
         }
 
+        if (block.type === 'callout') {
+          return (
+            <div
+              key={blockIdx}
+              className="rounded-r-xl border-l-[3px] border-[#C89B2B] bg-amber-50/55 dark:bg-amber-950/20 px-3.5 py-2.5 text-[14px] leading-relaxed text-[#374151] dark:text-slate-200"
+            >
+              <span className="font-semibold text-[#0F2942] dark:text-amber-300 mr-1">
+                {block.label}:
+              </span>
+              {renderFormattedLine(block.text, `${blockIdx}-callout`)}
+            </div>
+          );
+        }
+
         if (block.type === 'ul') {
           return (
-            <ul key={blockIdx} className="space-y-1.5 pl-4 list-disc marker:text-[#B8860B]">
+            <ul key={blockIdx} className="space-y-2 pl-4 list-disc marker:text-[#C89B2B]">
               {block.items.map((item, itemIdx) => (
-                <li key={itemIdx} className="pl-1">
+                <li key={itemIdx} className="pl-1 leading-[1.6]">
                   {renderFormattedLine(item, `${blockIdx}-ul-${itemIdx}`)}
                 </li>
               ))}
@@ -342,10 +480,15 @@ function FormattedResponseText({ text }: { text: string }) {
 
         if (block.type === 'ol') {
           return (
-            <ol key={blockIdx} className="space-y-1.5 pl-5 list-decimal marker:font-semibold marker:text-[#0F2942] dark:marker:text-amber-400">
+            <ol key={blockIdx} className="space-y-2.5 list-none pl-0">
               {block.items.map((item, itemIdx) => (
-                <li key={itemIdx} className="pl-1">
-                  {renderFormattedLine(item, `${blockIdx}-ol-${itemIdx}`)}
+                <li key={itemIdx} className="flex items-start gap-2.5 leading-[1.6]">
+                  <span className="mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0F2942]/10 dark:bg-amber-400/15 text-[11px] font-bold text-[#0F2942] dark:text-amber-300 tabular-nums">
+                    {itemIdx + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    {renderFormattedLine(item, `${blockIdx}-ol-${itemIdx}`)}
+                  </div>
                 </li>
               ))}
             </ol>
@@ -694,6 +837,52 @@ function AttachmentCard({
               </div>
             );
           })}
+        </div>
+      </div>
+    );
+  }
+
+  if (attachment.type === 'sources') {
+    const safeSources = attachment.data.sources
+      .map((s) => {
+        const href = toSafeHttpUrl(s.url);
+        if (!href) return null;
+        let host = href;
+        try {
+          host = new URL(href).hostname.replace(/^www\./i, '');
+        } catch {
+          // keep href fallback
+        }
+        return {
+          title: (s.title || host).trim(),
+          host,
+          href,
+        };
+      })
+      .filter((item): item is { title: string; host: string; href: string } => Boolean(item));
+
+    if (safeSources.length === 0) return null;
+
+    return (
+      <div className="mt-2.5 rounded-2xl border border-[#0F2942]/12 dark:border-slate-700 bg-white/95 dark:bg-slate-900/80 p-3 shadow-xs">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#0F2942]/70 dark:text-slate-300 mb-2">
+          <Globe className="w-3.5 h-3.5 text-[#008751]" />
+          Sources
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {safeSources.map((source) => (
+            <a
+              key={source.href}
+              href={source.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 max-w-full rounded-lg border border-[#0F2942]/12 dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800/80 px-2.5 py-1.5 text-[11px] font-medium text-[#0F2942] dark:text-slate-100 hover:border-[#008751]/50 hover:text-[#008751] dark:hover:text-emerald-400 transition-colors"
+              title={source.title}
+            >
+              <span className="truncate max-w-[210px]">{source.title}</span>
+              <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+            </a>
+          ))}
         </div>
       </div>
     );
