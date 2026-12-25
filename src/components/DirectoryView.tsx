@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import {
+  AlertTriangle,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -28,27 +30,46 @@ import {
   approveAndPublishPartnerRequest,
   buildPartnerWhatsAppUrl,
   compressImageToCoverDataUrl,
+  DEFAULT_PARTNER_PRICING,
   deletePartnerListing,
   deletePartnerRequest,
+  formatNgn,
+  formatPartnerDuration,
+  formatPartnerPaymentMethod,
+  formatPartnerPaymentTiming,
   getPartnerExpiryState,
+  getPartnerPriceNgn,
   isPartnerAdmin,
   isPartnerListingExpired,
   loadAllPartnerRequests,
   loadPartnerListings,
+  loadPartnerPricing,
   normalizePartnerPhone,
+  PARTNER_DURATION_OPTIONS,
   rejectPartnerRequest,
   renewPartnerListing,
+  savePartnerPricing,
   sortPartnerListings,
   togglePartnerListingActive,
   updatePartnerListingCoverImage,
   updatePartnerListingTier,
+  type PartnerDurationDays,
   type PartnerListingRecord,
   type PartnerPresenceType,
+  type PartnerPricingTable,
   type PartnerRequestRecord,
   type PartnerTier,
 } from '../services/partnerStorage';
+import {
+  loadAllPartnerStats,
+  recordPartnerClick,
+  type PartnerStatsRecord,
+} from '../services/partnerStatsStorage';
+import { fetchNotifyStatus, notifyAdminByEmail } from '../services/notifyClient';
 import type { AttachedContext, MapNavigationRequest, UserProfile } from '../types';
 import AdminGrowthPanel from './AdminGrowthPanel';
+import AdminPushCard from './AdminPushCard';
+import CampusBoardSection from './CampusBoardSection';
 import OauUpdatesCard from './OauUpdatesCard';
 
 interface DirectoryViewProps {
@@ -196,8 +217,33 @@ export default function DirectoryView({
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
   const [statsRefreshSignal, setStatsRefreshSignal] = useState(0);
+  const [showPricingEditor, setShowPricingEditor] = useState(false);
+  const [pricingDraft, setPricingDraft] = useState<PartnerPricingTable>(DEFAULT_PARTNER_PRICING);
+  const [savingPricing, setSavingPricing] = useState(false);
+  const [partnerStats, setPartnerStats] = useState<Record<string, PartnerStatsRecord>>({});
+  const [emailAlertsReady, setEmailAlertsReady] = useState(false);
+  const [sendingDigest, setSendingDigest] = useState(false);
+  const location = useLocation();
+  const expiringSectionRef = useRef<HTMLDivElement | null>(null);
 
   const isAdmin = isPartnerAdmin(userProfile.email);
+
+  useEffect(() => {
+    if (location.hash === '#campus-board') {
+      window.setTimeout(() => {
+        document.getElementById('campus-board')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 200);
+      return;
+    }
+    if (!isAdmin) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get('panel') === 'expiring' || params.get('panel') === 'admin') {
+      setShowAdminPanel(true);
+      window.setTimeout(() => {
+        expiringSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 250);
+    }
+  }, [isAdmin, location.hash, location.search]);
 
   const selectedRequest = useMemo(
     () => (selectedRequestId ? adminRequests.find((r) => r.id === selectedRequestId) ?? null : null),
@@ -208,14 +254,13 @@ export default function DirectoryView({
     [partnerListings, selectedListingId],
   );
 
-  const DURATION_OPTIONS = [
-    { days: 30, label: '1 month (30d)' },
-    { days: 60, label: '2 months (60d)' },
-    { days: 90, label: '3 months (90d)' },
-    { days: 180, label: '6 months (180d)' },
-  ] as const;
+  const DURATION_OPTIONS = PARTNER_DURATION_OPTIONS.map((opt) => ({
+    days: opt.days,
+    label: opt.label,
+  }));
 
-  const getReqDuration = (reqId: string) => selectedDurationByReq[reqId] ?? 30;
+  const getReqDuration = (reqId: string, preferredDays?: number) =>
+    selectedDurationByReq[reqId] ?? preferredDays ?? 30;
   const getRenewDuration = (listingId: string) => selectedRenewByListing[listingId] ?? 30;
 
   const onPartnerListingsChangedRef = useRef(onPartnerListingsChanged);
@@ -228,8 +273,16 @@ export default function DirectoryView({
       const list = await loadPartnerListings(isAdmin);
       setPartnerListings(list);
       if (isAdmin) {
-        const reqs = await loadAllPartnerRequests();
+        const [reqs, pricing, stats, notifyStatus] = await Promise.all([
+          loadAllPartnerRequests(),
+          loadPartnerPricing(),
+          loadAllPartnerStats().catch(() => ({} as Record<string, PartnerStatsRecord>)),
+          fetchNotifyStatus(),
+        ]);
         setAdminRequests(reqs);
+        setPricingDraft(pricing);
+        setPartnerStats(stats);
+        setEmailAlertsReady(notifyStatus.emailAlertsReady);
         setStatsRefreshSignal((n) => n + 1);
       }
       if (notifyParent) {
@@ -287,12 +340,21 @@ export default function DirectoryView({
     [partnerListings],
   );
   const pendingCount = adminRequests.filter((r) => r.status === 'pending').length;
-  const expiringOrExpiredCount = adminRequests.length >= 0
-    ? partnerListings.filter((p) => {
-        const st = getPartnerExpiryState(p.expiresAtDate).status;
-        return st === 'expiring' || st === 'expired';
-      }).length
-    : 0;
+  const expiredDeals = useMemo(
+    () =>
+      partnerListings
+        .filter((p) => getPartnerExpiryState(p.expiresAtDate).status === 'expired')
+        .sort((a, b) => (a.expiresAtDate ?? '').localeCompare(b.expiresAtDate ?? '')),
+    [partnerListings],
+  );
+  const expiringSoonDeals = useMemo(
+    () =>
+      partnerListings
+        .filter((p) => getPartnerExpiryState(p.expiresAtDate).status === 'expiring')
+        .sort((a, b) => (a.expiresAtDate ?? '').localeCompare(b.expiresAtDate ?? '')),
+    [partnerListings],
+  );
+  const expiringOrExpiredCount = expiredDeals.length + expiringSoonDeals.length;
 
   const handleApprove = async (req: PartnerRequestRecord, tier: PartnerTier, durationDays = 30) => {
     setBusyId(req.id);
@@ -493,7 +555,16 @@ export default function DirectoryView({
                 </p>
                 <p className="text-[11px] text-[#4B5563] dark:text-slate-300">
                   {pendingCount} pending · {activePartnerCount} live · {partnerListings.length} total
-                  {expiringOrExpiredCount > 0 ? ` · ${expiringOrExpiredCount} due for renewal` : ''}
+                  {expiredDeals.length > 0 && (
+                    <span className="ml-1 font-bold text-red-700 dark:text-red-400">
+                      · {expiredDeals.length} expired
+                    </span>
+                  )}
+                  {expiringSoonDeals.length > 0 && (
+                    <span className="ml-1 font-bold text-amber-700 dark:text-amber-400">
+                      · {expiringSoonDeals.length} ending soon
+                    </span>
+                  )}
                 </p>
               </div>
             </div>
@@ -504,9 +575,15 @@ export default function DirectoryView({
                 setShowAdminPanel(next);
                 if (next) void refreshListings();
               }}
-              className="min-h-[38px] px-3.5 rounded-xl bg-[#0F2942] text-white text-xs font-semibold hover:bg-[#193B5E] cursor-pointer"
+              className={`min-h-[38px] px-3.5 rounded-xl text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 ${
+                expiredDeals.length > 0
+                  ? 'bg-red-700 hover:bg-red-800'
+                  : 'bg-[#0F2942] hover:bg-[#193B5E]'
+              }`}
             >
-              {showAdminPanel ? 'Hide Review Panel' : `Manage Partners (${pendingCount})`}
+              {showAdminPanel
+                ? 'Hide Review Panel'
+                : `Manage Partners (${pendingCount}${expiringOrExpiredCount > 0 ? ` · ${expiringOrExpiredCount}!` : ''})`}
             </button>
           </div>
 
@@ -532,6 +609,332 @@ export default function DirectoryView({
               <div className="rounded-xl bg-white/80 dark:bg-slate-900/70 border border-[#C89B2B]/25 px-3 py-2 text-[11px] text-[#4B5563] dark:text-slate-300 leading-relaxed">
                 <strong>Workflow:</strong> Click any request or published listing to open its full details in a larger view. Submitted businesses stay <strong>hidden</strong> until you approve them. Negotiate via <strong>WhatsApp</strong> or <strong>Email</strong>, then pick a duration and click <strong>Publish</strong>.
               </div>
+
+              {/* Priority Alert Queue: Expired & Ending Soon Deals */}
+              {expiringOrExpiredCount > 0 && (
+                <div
+                  ref={expiringSectionRef}
+                  className="rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50/70 dark:bg-red-950/20 p-3.5 space-y-2.5 scroll-mt-20"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-xs font-bold text-red-900 dark:text-red-200">
+                          Expired &amp; Ending Soon Deals ({expiringOrExpiredCount})
+                        </p>
+                        <p className="text-[11px] text-red-800/85 dark:text-red-300/85">
+                          Expired deals are already hidden from students. Remind them to renew, or cancel &amp; remove them cleanly.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {[...expiredDeals, ...expiringSoonDeals].map((deal) => {
+                      const expiry = getPartnerExpiryState(deal.expiresAtDate);
+                      const isExpired = expiry.status === 'expired';
+                      const dealPhone = normalizePartnerPhone(deal.whatsappPhone || deal.contactInfo);
+                      const monthlyRate = formatNgn(getPartnerPriceNgn(pricingDraft, deal.tier, 30));
+                      const dealStats = partnerStats[deal.id];
+                      const statsPitch =
+                        dealStats && dealStats.totalClicks > 0
+                          ? ` So far it has generated ${dealStats.totalClicks} student ${dealStats.totalClicks === 1 ? 'tap' : 'taps'}.`
+                          : '';
+                      const reminderText = isExpired
+                        ? `Hi ${deal.name}, your ChatOAU Campus Partner listing (${deal.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}) expired and is currently paused from students.${statsPitch} Would you like to renew (e.g. ${monthlyRate}/month) to go back live?`
+                        : `Hi ${deal.name}, friendly reminder that your ChatOAU Campus Partner listing is ${expiry.label.toLowerCase()}.${statsPitch} Would you like to renew (${monthlyRate}/month) so your business stays live without interruption?`;
+                      return (
+                        <div
+                          key={`alert-${deal.id}`}
+                          className={`rounded-lg border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white dark:bg-slate-900 ${
+                            isExpired
+                              ? 'border-red-300 dark:border-red-800/80'
+                              : 'border-amber-300 dark:border-amber-800/80'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-xs font-bold text-[#0F2942] dark:text-white flex items-center gap-1.5 flex-wrap">
+                              <span>{deal.name}</span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide ${
+                                  isExpired
+                                    ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                }`}
+                              >
+                                {isExpired ? 'Expired · Hidden' : 'Ending Soon'}
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-[#4B5563] dark:text-slate-300">
+                              {expiry.label} · {deal.tier === 'featured' ? 'Featured' : 'Standard'} · {deal.category}
+                            </p>
+                            {dealStats && dealStats.totalClicks > 0 && (
+                              <p className="text-[11px] font-medium text-[#1E605A] dark:text-teal-300 tabular-nums">
+                                {dealStats.totalClicks} student {dealStats.totalClicks === 1 ? 'tap' : 'taps'} · WA {dealStats.whatsappClicks} · Call {dealStats.callClicks} · Map {dealStats.mapClicks} · Web {dealStats.websiteClicks}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {dealPhone && (
+                              <a
+                                href={`https://wa.me/${dealPhone.waDigits}?text=${encodeURIComponent(reminderText)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[30px] px-2.5 rounded-lg bg-[#1E605A] text-white text-[11px] font-semibold hover:bg-[#184E49] inline-flex items-center gap-1"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                Remind
+                              </a>
+                            )}
+                            <select
+                              value={getRenewDuration(deal.id)}
+                              onChange={(e) =>
+                                setSelectedRenewByListing((prev) => ({
+                                  ...prev,
+                                  [deal.id]: Number(e.target.value),
+                                }))
+                              }
+                              aria-label={`Renew duration for ${deal.name}`}
+                              className="min-h-[30px] rounded-lg border border-[#0F2942]/15 dark:border-slate-700 bg-[#F8F8F6] dark:bg-slate-800 px-2 text-[11px] text-[#0F2942] dark:text-slate-100"
+                            >
+                              {DURATION_OPTIONS.map((opt) => (
+                                <option key={opt.days} value={opt.days}>
+                                  +{opt.days}d
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={busyId === deal.id}
+                              onClick={() => void handleRenew(deal, getRenewDuration(deal.id))}
+                              className="min-h-[30px] px-2.5 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              Renew
+                            </button>
+                            {deal.active && (
+                              <button
+                                type="button"
+                                disabled={busyId === deal.id}
+                                onClick={() => void handleToggleActive(deal)}
+                                className="min-h-[30px] px-2.5 rounded-lg border border-[#0F2942]/15 dark:border-slate-700 text-[11px] font-medium text-[#374151] dark:text-slate-200 hover:bg-[#F8F8F6] dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <EyeOff className="w-3 h-3" />
+                                Pause
+                              </button>
+                            )}
+                            {confirmDeleteListingId === deal.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyId === deal.id}
+                                  onClick={() => void handleDeleteListing(deal.id, deal.name)}
+                                  className="min-h-[30px] px-2.5 rounded-lg bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteListingId(null)}
+                                  className="min-h-[30px] px-2 rounded-lg border border-[#0F2942]/15 dark:border-slate-700 text-[11px] text-[#6B7280] dark:text-slate-300 cursor-pointer"
+                                >
+                                  Keep
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyId === deal.id}
+                                onClick={() => setConfirmDeleteListingId(deal.id)}
+                                className="min-h-[30px] px-2.5 rounded-lg border border-red-200 dark:border-red-900 text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Cancel Deal
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Editable Listing Pricing Table */}
+              <div className="rounded-xl bg-white dark:bg-slate-900 border border-[#0F2942]/15 dark:border-slate-700 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowPricingEditor((v) => !v)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#F8F8F6] dark:hover:bg-slate-800/70 cursor-pointer"
+                >
+                  <div>
+                    <p className="text-xs font-bold text-[#0F2942] dark:text-white">
+                      Listing Prices Shown to Businesses (₦)
+                    </p>
+                    <p className="text-[11px] text-[#6B7280] dark:text-slate-400">
+                      Standard: {formatNgn(getPartnerPriceNgn(pricingDraft, 'standard', 7))}/wk · {formatNgn(getPartnerPriceNgn(pricingDraft, 'standard', 30))}/mo · Featured: {formatNgn(getPartnerPriceNgn(pricingDraft, 'featured', 30))}/mo
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#0F2942] dark:text-amber-400 shrink-0">
+                    {showPricingEditor ? 'Hide' : 'Edit Prices'}
+                  </span>
+                </button>
+                {showPricingEditor && (
+                  <div className="px-3.5 pb-3.5 pt-2 border-t border-[#0F2942]/10 dark:border-slate-800 space-y-3">
+                    <div className="grid grid-cols-3 gap-2 text-[11px] font-semibold text-[#6B7280] dark:text-slate-400">
+                      <span>Duration</span>
+                      <span>Standard (₦)</span>
+                      <span>Featured (₦)</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {PARTNER_DURATION_OPTIONS.map((opt) => {
+                        const key = String(opt.days) as `${PartnerDurationDays}`;
+                        return (
+                          <div key={opt.days} className="grid grid-cols-3 gap-2 items-center">
+                            <span className="text-xs font-medium text-[#0F2942] dark:text-slate-200">
+                              {opt.shortLabel}
+                            </span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={5000000}
+                              step={500}
+                              value={pricingDraft.standard[key]}
+                              onChange={(e) => {
+                                const val = Math.max(0, Math.min(5000000, Math.round(Number(e.target.value) || 0)));
+                                setPricingDraft((prev) => ({
+                                  ...prev,
+                                  standard: { ...prev.standard, [key]: val },
+                                }));
+                              }}
+                              aria-label={`Standard price for ${opt.shortLabel}`}
+                              className="w-full min-h-[34px] rounded-lg border border-[#0F2942]/15 dark:border-slate-700 bg-[#F8F8F6] dark:bg-slate-800 px-2.5 text-xs font-semibold tabular-nums text-[#0F2942] dark:text-white"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={5000000}
+                              step={500}
+                              value={pricingDraft.featured[key]}
+                              onChange={(e) => {
+                                const val = Math.max(0, Math.min(5000000, Math.round(Number(e.target.value) || 0)));
+                                setPricingDraft((prev) => ({
+                                  ...prev,
+                                  featured: { ...prev.featured, [key]: val },
+                                }));
+                              }}
+                              aria-label={`Featured price for ${opt.shortLabel}`}
+                              className="w-full min-h-[34px] rounded-lg border border-[#C89B2B]/40 dark:border-amber-700/60 bg-amber-50/50 dark:bg-amber-950/20 px-2.5 text-xs font-semibold tabular-nums text-[#0F2942] dark:text-amber-200"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={savingPricing}
+                        onClick={async () => {
+                          setAdminError(null);
+                          setAdminNotice(null);
+                          setSavingPricing(true);
+                          try {
+                            const saved = await savePartnerPricing(pricingDraft, userProfile.uid);
+                            setPricingDraft(saved);
+                            setAdminNotice('Saved listing prices! Businesses will now see these updated rates.');
+                          } catch (err) {
+                            setAdminError(err instanceof Error ? err.message : 'Could not save listing prices.');
+                          } finally {
+                            setSavingPricing(false);
+                          }
+                        }}
+                        className="min-h-[34px] px-3.5 rounded-lg bg-[#0F2942] text-white text-xs font-semibold hover:bg-[#193B5E] disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingPricing ? 'Saving...' : 'Save Prices'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPricingDraft({
+                            standard: { ...DEFAULT_PARTNER_PRICING.standard },
+                            featured: { ...DEFAULT_PARTNER_PRICING.featured },
+                          })
+                        }
+                        className="min-h-[34px] px-3 rounded-lg border border-[#0F2942]/15 dark:border-slate-700 text-xs font-medium text-[#4B5563] dark:text-slate-300 hover:bg-[#F8F8F6] dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        Reset Defaults
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Admin Email Alerts Status */}
+              <div className="rounded-xl bg-white dark:bg-slate-900 border border-[#0F2942]/15 dark:border-slate-700 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-start gap-2 min-w-0">
+                  <Mail className="w-4 h-4 text-[#0F2942] dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#0F2942] dark:text-white">
+                      Admin Email Alerts{' '}
+                      <span
+                        className={`ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                          emailAlertsReady
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-slate-100 text-[#4B5563] dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {emailAlertsReady ? 'Connected' : 'Not connected yet'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-[#6B7280] dark:text-slate-400">
+                      {emailAlertsReady
+                        ? 'New partner requests and campus board notices will also email your admin inbox.'
+                        : 'Add RESEND_API_KEY in your environment variables to turn on automatic email alerts.'}
+                    </p>
+                  </div>
+                </div>
+                {emailAlertsReady && expiringOrExpiredCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={sendingDigest}
+                    onClick={async () => {
+                      setAdminError(null);
+                      setAdminNotice(null);
+                      setSendingDigest(true);
+                      try {
+                        const deals = [...expiredDeals, ...expiringSoonDeals];
+                        const lines = deals.map((d) => {
+                          const exp = getPartnerExpiryState(d.expiresAtDate);
+                          const st = partnerStats[d.id];
+                          const taps = st && st.totalClicks > 0 ? ` (${st.totalClicks} taps)` : '';
+                          return `- ${d.name}: ${exp.label}${taps}`;
+                        });
+                        const res = await notifyAdminByEmail({
+                          kind: 'expiring_digest',
+                          subject: `${deals.length} ChatOAU partner ${deals.length === 1 ? 'deal needs' : 'deals need'} review`,
+                          summary: `Expired or ending-soon deals:\n${lines.join('\n')}`,
+                        });
+                        if (res.ok) {
+                          setAdminNotice('Expiring deals summary sent to your admin email.');
+                        } else {
+                          setAdminError(res.error || 'Could not send email summary.');
+                        }
+                      } finally {
+                        setSendingDigest(false);
+                      }
+                    }}
+                    className="min-h-[32px] px-3 rounded-lg bg-[#0F2942] text-white text-[11px] font-semibold hover:bg-[#193B5E] disabled:opacity-50 shrink-0 cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    {sendingDigest ? 'Sending...' : 'Email Me Expiring Summary'}
+                  </button>
+                )}
+              </div>
+
+              {/* Closed-App Phone Push Alerts (Admin Broadcast & Status) */}
+              <AdminPushCard />
+
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-[#0F2942] dark:text-slate-200">
                   Incoming Business Requests
@@ -547,7 +950,17 @@ export default function DirectoryView({
                         req.presenceType === 'online' ? null : getLandmarkName(req.campusLocationId);
                       const reqUrl = safeExternalUrl(req.websiteUrl);
                       const reqPhone = normalizePartnerPhone(req.whatsappPhone || req.contactInfo);
-                      const negotiateText = `Hi ${req.applicantName}, I received your ChatOAU business listing request for ${req.businessName} (${req.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}). Let's discuss pricing and duration (1, 2, 3+ months) to get you live!`;
+                      const reqFeeLabel =
+                        typeof req.quotedAmountNgn === 'number'
+                          ? formatNgn(req.quotedAmountNgn)
+                          : formatNgn(
+                              getPartnerPriceNgn(
+                                pricingDraft,
+                                req.tier,
+                                req.requestedDurationDays ?? 30,
+                              ),
+                            );
+                      const negotiateText = `Hi ${req.applicantName}, I received your ChatOAU business listing request for ${req.businessName} (${req.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'} · ${formatPartnerDuration(req.requestedDurationDays)} · ${reqFeeLabel} · ${formatPartnerPaymentMethod(req.paymentMethod)}). Here are the confirmed payment details to get you live!`;
 
                       return (
                         <div
@@ -603,6 +1016,25 @@ export default function DirectoryView({
                                 {req.whatsappPhone || req.applicantEmail}
                               </dd>
                             </div>
+                            <div className="flex gap-1.5 min-w-0">
+                              <dt className="font-semibold text-[#6B7280] dark:text-slate-400 shrink-0">Plan &amp; Fee:</dt>
+                              <dd className="text-[#0F2942] dark:text-amber-300 font-semibold truncate tabular-nums">
+                                {formatPartnerDuration(req.requestedDurationDays)} · {reqFeeLabel}
+                              </dd>
+                            </div>
+                            <div className="flex gap-1.5 min-w-0">
+                              <dt className="font-semibold text-[#6B7280] dark:text-slate-400 shrink-0">Payment:</dt>
+                              <dd className="text-[#008751] dark:text-emerald-400 font-semibold truncate">
+                                {formatPartnerPaymentMethod(req.paymentMethod)}
+                                {req.paymentTiming ? ` · ${formatPartnerPaymentTiming(req.paymentTiming)}` : ''}
+                              </dd>
+                            </div>
+                            {req.paymentNote && (
+                              <div className="flex gap-1.5 min-w-0 sm:col-span-2">
+                                <dt className="font-semibold text-[#6B7280] dark:text-slate-400 shrink-0">Pay note:</dt>
+                                <dd className="text-[#111827] dark:text-slate-100 truncate">{req.paymentNote}</dd>
+                              </div>
+                            )}
                             {reqUrl && (
                               <div className="flex gap-1.5 min-w-0 sm:col-span-2">
                                 <dt className="font-semibold text-[#6B7280] dark:text-slate-400 shrink-0">Website:</dt>
@@ -658,11 +1090,17 @@ export default function DirectoryView({
                               <button
                                 type="button"
                                 disabled={busyId === req.id}
-                                onClick={() => void handleApprove(req, req.tier, getReqDuration(req.id))}
+                                onClick={() =>
+                                  void handleApprove(
+                                    req,
+                                    req.tier,
+                                    getReqDuration(req.id, req.requestedDurationDays),
+                                  )
+                                }
                                 className="min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                Publish ({getReqDuration(req.id)}d)
+                                Publish ({getReqDuration(req.id, req.requestedDurationDays)}d)
                               </button>
                             )}
                             {req.status === 'pending' && (
@@ -749,6 +1187,15 @@ export default function DirectoryView({
                                 {expiry.label}
                               </span>
                             </div>
+                            {(() => {
+                              const st = partnerStats[listing.id];
+                              if (!st || st.totalClicks === 0) return null;
+                              return (
+                                <p className="text-[11px] font-medium text-[#1E605A] dark:text-teal-300 tabular-nums">
+                                  {st.totalClicks} student {st.totalClicks === 1 ? 'tap' : 'taps'} · WA {st.whatsappClicks} · Call {st.callClicks} · Map {st.mapClicks} · Web {st.websiteClicks}
+                                </p>
+                              );
+                            })()}
                           </div>
                           <div
                             className="flex flex-wrap items-center gap-1.5 shrink-0"
@@ -785,10 +1232,15 @@ export default function DirectoryView({
                                 listing.whatsappPhone || listing.contactInfo,
                               );
                               if (!listingPhone) return null;
+                              const st = partnerStats[listing.id];
+                              const statsPitch =
+                                st && st.totalClicks > 0
+                                  ? ` So far it has generated ${st.totalClicks} student ${st.totalClicks === 1 ? 'tap' : 'taps'}.`
+                                  : '';
                               const reminderText =
                                 expiry.status === 'expired'
-                                  ? `Hi ${listing.name}, your ChatOAU Campus Partner listing has expired and is currently hidden from students. Would you like to renew for another 1, 2, 3, or 6 months to go back live?`
-                                  : `Hi ${listing.name}, quick reminder that your ChatOAU Campus Partner listing is ${expiry.label.toLowerCase()}. Would you like to renew to keep your spot live without interruption?`;
+                                  ? `Hi ${listing.name}, your ChatOAU Campus Partner listing has expired and is currently hidden from students.${statsPitch} Would you like to renew for another 1, 2, 3, or 6 months to go back live?`
+                                  : `Hi ${listing.name}, quick reminder that your ChatOAU Campus Partner listing is ${expiry.label.toLowerCase()}.${statsPitch} Would you like to renew to keep your spot live without interruption?`;
                               return (
                                 <a
                                   href={`https://wa.me/${listingPhone.waDigits}?text=${encodeURIComponent(reminderText)}`}
@@ -1005,11 +1457,22 @@ export default function DirectoryView({
         </button>
       </section>
 
+      {/* Campus Lost & Found + Roommate Board */}
+      <CampusBoardSection
+        userUid={userProfile.uid}
+        userName={
+          [userProfile.firstName, userProfile.lastName].filter(Boolean).join(' ') ||
+          userProfile.preferredCallName
+        }
+        isAdmin={isAdmin}
+      />
+
       {/* Admin Request Detail Modal */}
       {isAdmin && selectedRequest && (
         <AdminRequestDetailModal
           request={selectedRequest}
-          durationDays={getReqDuration(selectedRequest.id)}
+          pricing={pricingDraft}
+          durationDays={getReqDuration(selectedRequest.id, selectedRequest.requestedDurationDays)}
           durationOptions={DURATION_OPTIONS}
           busy={busyId === selectedRequest.id}
           onClose={() => setSelectedRequestId(null)}
@@ -1093,6 +1556,7 @@ function DetailFieldRow({
 
 function AdminRequestDetailModal({
   request,
+  pricing,
   durationDays,
   durationOptions,
   busy,
@@ -1104,6 +1568,7 @@ function AdminRequestDetailModal({
   onCheckOnMap,
 }: {
   request: PartnerRequestRecord;
+  pricing: PartnerPricingTable;
   durationDays: number;
   durationOptions: ReadonlyArray<{ days: number; label: string }>;
   busy: boolean;
@@ -1136,7 +1601,17 @@ function AdminRequestDetailModal({
   const websiteUrl = safeExternalUrl(request.websiteUrl);
   const phone = normalizePartnerPhone(request.whatsappPhone || request.contactInfo);
   const submittedDate = request.createdAtLabel || null;
-  const negotiateText = `Hi ${request.applicantName}, I received your ChatOAU business listing request for ${request.businessName} (${request.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}). Let's discuss pricing and duration (1, 2, 3+ months) to get you live!`;
+  const modalFeeLabel =
+    typeof request.quotedAmountNgn === 'number'
+      ? formatNgn(request.quotedAmountNgn)
+      : formatNgn(
+          getPartnerPriceNgn(
+            pricing,
+            request.tier,
+            request.requestedDurationDays ?? 30,
+          ),
+        );
+  const negotiateText = `Hi ${request.applicantName}, I received your ChatOAU business listing request for ${request.businessName} (${request.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'} · ${formatPartnerDuration(request.requestedDurationDays)} · ${modalFeeLabel} · ${formatPartnerPaymentMethod(request.paymentMethod)}). Here are the confirmed payment details to get you live!`;
 
   return (
     <div
@@ -1202,6 +1677,21 @@ function AdminRequestDetailModal({
               label="Requested Plan"
               value={request.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}
             />
+            <DetailFieldRow
+              label="Requested Duration"
+              value={`${formatPartnerDuration(request.requestedDurationDays)} (${modalFeeLabel})`}
+            />
+            <DetailFieldRow
+              label="Payment Method"
+              value={formatPartnerPaymentMethod(request.paymentMethod)}
+            />
+            <DetailFieldRow
+              label="When They'll Pay"
+              value={formatPartnerPaymentTiming(request.paymentTiming)}
+            />
+            {request.paymentNote && (
+              <DetailFieldRow label="Payment Note / Ref" value={request.paymentNote} />
+            )}
             <DetailFieldRow label="Business Mode" value={getPresenceLabel(request.presenceType)} />
             <DetailFieldRow label="Applicant Name" value={request.applicantName} />
             <DetailFieldRow
@@ -1766,6 +2256,7 @@ function PartnerListingGrid({
                           href={buildPartnerWhatsAppUrl(partner.name, phone.waDigits)}
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={() => recordPartnerClick(partner.id, 'whatsapp')}
                           className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-[#1E605A] text-white text-xs font-semibold hover:bg-[#184E49] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
@@ -1773,6 +2264,7 @@ function PartnerListingGrid({
                         </a>
                         <a
                           href={phone.telHref}
+                          onClick={() => recordPartnerClick(partner.id, 'call')}
                           className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#0F2942]/15 dark:border-slate-700 text-xs font-semibold text-[#0F2942] dark:text-slate-100 hover:bg-[#F8F8F6] dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                         >
                           <Phone className="w-3.5 h-3.5" />
@@ -1785,6 +2277,7 @@ function PartnerListingGrid({
                         href={websiteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() => recordPartnerClick(partner.id, 'website')}
                         className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#0F2942]/15 dark:border-slate-700 text-xs font-semibold text-[#0F2942] dark:text-slate-100 hover:bg-[#F8F8F6] dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
                         <Globe className="w-3.5 h-3.5" />
@@ -1794,7 +2287,10 @@ function PartnerListingGrid({
                     {showMapButton && mapRequest && (
                       <button
                         type="button"
-                        onClick={() => onOpenMapRoute(mapRequest)}
+                        onClick={() => {
+                          recordPartnerClick(partner.id, 'map');
+                          onOpenMapRoute(mapRequest);
+                        }}
                         className="min-h-[42px] px-3.5 py-2 rounded-xl border border-[#0F2942]/15 dark:border-slate-700 text-xs font-semibold text-[#0F2942] dark:text-slate-100 hover:bg-[#F8F8F6] dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
                         <MapPin className="w-3.5 h-3.5" />

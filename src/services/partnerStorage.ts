@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   orderBy,
   query,
@@ -52,6 +53,182 @@ export type PartnerRequestStatus = 'pending' | 'approved' | 'rejected';
 export type PartnerTier = 'standard' | 'featured';
 
 export type PartnerPresenceType = 'physical' | 'online' | 'both';
+
+export type PartnerDurationDays = 7 | 30 | 60 | 90 | 180 | 365;
+export type PartnerPaymentMethod = 'transfer' | 'paystack' | 'whatsapp';
+export type PartnerPaymentTiming = 'pay_now' | 'after_approval' | 'discuss_first';
+
+export const PARTNER_DURATION_OPTIONS: ReadonlyArray<{
+  days: PartnerDurationDays;
+  shortLabel: string;
+  label: string;
+}> = [
+  { days: 7, shortLabel: '1 week', label: '1 week (7 days)' },
+  { days: 30, shortLabel: '1 month', label: '1 month (30 days)' },
+  { days: 60, shortLabel: '2 months', label: '2 months (60 days)' },
+  { days: 90, shortLabel: '3 months', label: '3 months (90 days)' },
+  { days: 180, shortLabel: '6 months', label: '6 months (180 days)' },
+  { days: 365, shortLabel: '1 year', label: '1 year (365 days)' },
+];
+
+export const PARTNER_PAYMENT_METHODS: ReadonlyArray<{
+  id: PartnerPaymentMethod;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'transfer', label: 'Bank Transfer', hint: 'Transfer to our account' },
+  { id: 'paystack', label: 'Paystack / Card', hint: 'Pay via link after review' },
+  { id: 'whatsapp', label: 'WhatsApp', hint: 'Arrange & pay via chat' },
+];
+
+export const PARTNER_PAYMENT_TIMINGS: ReadonlyArray<{
+  id: PartnerPaymentTiming;
+  label: string;
+}> = [
+  { id: 'pay_now', label: 'Ready to pay now' },
+  { id: 'after_approval', label: 'Pay right after approval' },
+  { id: 'discuss_first', label: 'Discuss fee first' },
+];
+
+const VALID_DURATIONS = new Set<number>([7, 30, 60, 90, 180, 365]);
+
+export function sanitizePartnerDuration(val: unknown): PartnerDurationDays | undefined {
+  return typeof val === 'number' && Number.isInteger(val) && VALID_DURATIONS.has(val)
+    ? (val as PartnerDurationDays)
+    : undefined;
+}
+
+export function sanitizePartnerPaymentMethod(val: unknown): PartnerPaymentMethod | undefined {
+  return val === 'transfer' || val === 'paystack' || val === 'whatsapp' ? val : undefined;
+}
+
+export function sanitizePartnerPaymentTiming(val: unknown): PartnerPaymentTiming | undefined {
+  return val === 'pay_now' || val === 'after_approval' || val === 'discuss_first' ? val : undefined;
+}
+
+export function formatPartnerDuration(days?: number): string {
+  const match = PARTNER_DURATION_OPTIONS.find((o) => o.days === days);
+  return match ? match.label : '1 month (30 days)';
+}
+
+export function formatPartnerPaymentMethod(method?: PartnerPaymentMethod): string {
+  if (method === 'transfer') return 'Bank Transfer';
+  if (method === 'paystack') return 'Paystack / Card';
+  if (method === 'whatsapp') return 'Arrange on WhatsApp';
+  return 'Not specified';
+}
+
+export function formatPartnerPaymentTiming(timing?: PartnerPaymentTiming): string {
+  if (timing === 'pay_now') return 'Ready to pay now';
+  if (timing === 'after_approval') return 'Pay right after approval';
+  if (timing === 'discuss_first') return 'Discuss fee first';
+  return 'Not specified';
+}
+
+export type PartnerTierPrices = Record<`${PartnerDurationDays}`, number>;
+
+export interface PartnerPricingTable {
+  standard: PartnerTierPrices;
+  featured: PartnerTierPrices;
+}
+
+export const DEFAULT_PARTNER_PRICING: PartnerPricingTable = {
+  standard: {
+    '7': 1000,
+    '30': 3000,
+    '60': 5500,
+    '90': 7500,
+    '180': 14000,
+    '365': 25000,
+  },
+  featured: {
+    '7': 2000,
+    '30': 6000,
+    '60': 11000,
+    '90': 15000,
+    '180': 27000,
+    '365': 48000,
+  },
+};
+
+export function formatNgn(amount: number): string {
+  const safe = Number.isFinite(amount) && amount >= 0 ? Math.round(amount) : 0;
+  return `₦${safe.toLocaleString('en-NG')}`;
+}
+
+export function getPartnerPriceNgn(
+  pricing: PartnerPricingTable,
+  tier: PartnerTier,
+  durationDays: PartnerDurationDays,
+): number {
+  const key = String(durationDays) as `${PartnerDurationDays}`;
+  const table = tier === 'featured' ? pricing.featured : pricing.standard;
+  const fallback =
+    tier === 'featured' ? DEFAULT_PARTNER_PRICING.featured[key] : DEFAULT_PARTNER_PRICING.standard[key];
+  const raw = table[key];
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 5000000
+    ? Math.round(raw)
+    : fallback;
+}
+
+function sanitizeTierPriceMap(raw: unknown, fallback: PartnerTierPrices): PartnerTierPrices {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const keys: Array<`${PartnerDurationDays}`> = ['7', '30', '60', '90', '180', '365'];
+  const out = { ...fallback };
+  for (const key of keys) {
+    const val = src[key];
+    if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 5000000) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+export async function loadPartnerPricing(): Promise<PartnerPricingTable> {
+  const path = 'appConfig/partnerPricing';
+  try {
+    const snap = await getDoc(doc(db, 'appConfig', 'partnerPricing'));
+    if (!snap.exists()) {
+      return {
+        standard: { ...DEFAULT_PARTNER_PRICING.standard },
+        featured: { ...DEFAULT_PARTNER_PRICING.featured },
+      };
+    }
+    const data = snap.data();
+    return {
+      standard: sanitizeTierPriceMap(data.standard, DEFAULT_PARTNER_PRICING.standard),
+      featured: sanitizeTierPriceMap(data.featured, DEFAULT_PARTNER_PRICING.featured),
+    };
+  } catch (error) {
+    console.warn(`Using default partner pricing (${path}):`, error);
+    return {
+      standard: { ...DEFAULT_PARTNER_PRICING.standard },
+      featured: { ...DEFAULT_PARTNER_PRICING.featured },
+    };
+  }
+}
+
+export async function savePartnerPricing(
+  pricing: PartnerPricingTable,
+  adminUid: string,
+): Promise<PartnerPricingTable> {
+  const path = 'appConfig/partnerPricing';
+  const clean: PartnerPricingTable = {
+    standard: sanitizeTierPriceMap(pricing.standard, DEFAULT_PARTNER_PRICING.standard),
+    featured: sanitizeTierPriceMap(pricing.featured, DEFAULT_PARTNER_PRICING.featured),
+  };
+  try {
+    await setDoc(doc(db, 'appConfig', 'partnerPricing'), {
+      standard: clean.standard,
+      featured: clean.featured,
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+    return clean;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
 
 export function normalizeWebsiteUrl(raw?: string | null): string | null {
   if (!raw) return null;
@@ -180,6 +357,11 @@ export interface PartnerRequestRecord {
   longitude?: number;
   googlePlaceId?: string;
   coverImage?: string;
+  requestedDurationDays?: PartnerDurationDays;
+  paymentMethod?: PartnerPaymentMethod;
+  paymentTiming?: PartnerPaymentTiming;
+  paymentNote?: string;
+  quotedAmountNgn?: number;
   status: PartnerRequestStatus;
   createdAtLabel?: string;
 }
@@ -363,6 +545,11 @@ export async function submitPartnerRequest(input: {
   longitude?: number;
   googlePlaceId?: string;
   coverImage?: string;
+  requestedDurationDays?: PartnerDurationDays;
+  paymentMethod?: PartnerPaymentMethod;
+  paymentTiming?: PartnerPaymentTiming;
+  paymentNote?: string;
+  quotedAmountNgn?: number;
 }): Promise<PartnerRequestRecord> {
   const requestId = makeDocId('preq');
   const path = `partnerRequests/${requestId}`;
@@ -391,6 +578,17 @@ export async function submitPartnerRequest(input: {
   const cleanPlaceId =
     cleanPresence === 'online' ? '' : (input.googlePlaceId ?? '').trim().slice(0, 256);
   const cleanCoverImage = sanitizeCoverImage(input.coverImage);
+  const cleanDuration = sanitizePartnerDuration(input.requestedDurationDays) ?? 30;
+  const cleanPaymentMethod = sanitizePartnerPaymentMethod(input.paymentMethod) ?? 'whatsapp';
+  const cleanPaymentTiming = sanitizePartnerPaymentTiming(input.paymentTiming) ?? 'discuss_first';
+  const cleanPaymentNote = (input.paymentNote ?? '').trim().slice(0, 200);
+  const cleanQuotedAmount =
+    typeof input.quotedAmountNgn === 'number' &&
+    Number.isFinite(input.quotedAmountNgn) &&
+    input.quotedAmountNgn >= 0 &&
+    input.quotedAmountNgn <= 5000000
+      ? Math.round(input.quotedAmountNgn)
+      : undefined;
 
   const payload: Record<string, unknown> = {
     id: requestId,
@@ -405,6 +603,9 @@ export async function submitPartnerRequest(input: {
     summary: input.summary.trim().slice(0, 600),
     tier: cleanTier,
     presenceType: cleanPresence,
+    requestedDurationDays: cleanDuration,
+    paymentMethod: cleanPaymentMethod,
+    paymentTiming: cleanPaymentTiming,
     status: 'pending' as const,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -420,6 +621,8 @@ export async function submitPartnerRequest(input: {
   }
   if (cleanPlaceId) payload.googlePlaceId = cleanPlaceId;
   if (cleanCoverImage) payload.coverImage = cleanCoverImage;
+  if (cleanPaymentNote) payload.paymentNote = cleanPaymentNote;
+  if (cleanQuotedAmount !== undefined) payload.quotedAmountNgn = cleanQuotedAmount;
 
   try {
     await setDoc(doc(db, 'partnerRequests', requestId), payload);
@@ -444,6 +647,11 @@ export async function submitPartnerRequest(input: {
       longitude: hasValidCoords ? input.longitude : undefined,
       googlePlaceId: cleanPlaceId || undefined,
       coverImage: cleanCoverImage || undefined,
+      requestedDurationDays: cleanDuration,
+      paymentMethod: cleanPaymentMethod,
+      paymentTiming: cleanPaymentTiming,
+      paymentNote: cleanPaymentNote || undefined,
+      quotedAmountNgn: cleanQuotedAmount,
       status: 'pending',
       createdAtLabel: 'Just now',
     };
@@ -490,6 +698,11 @@ export async function loadMyPartnerRequests(uid: string): Promise<PartnerRequest
         googlePlaceId:
           typeof data.googlePlaceId === 'string' && data.googlePlaceId ? data.googlePlaceId : undefined,
         coverImage: sanitizeCoverImage(typeof data.coverImage === 'string' ? data.coverImage : null) ?? undefined,
+        requestedDurationDays: sanitizePartnerDuration(data.requestedDurationDays),
+        paymentMethod: sanitizePartnerPaymentMethod(data.paymentMethod),
+        paymentTiming: sanitizePartnerPaymentTiming(data.paymentTiming),
+        paymentNote: typeof data.paymentNote === 'string' && data.paymentNote.trim() ? data.paymentNote.trim() : undefined,
+        quotedAmountNgn: typeof data.quotedAmountNgn === 'number' && Number.isInteger(data.quotedAmountNgn) && data.quotedAmountNgn >= 0 ? data.quotedAmountNgn : undefined,
         status: (data.status as PartnerRequestStatus) ?? 'pending',
         createdAtLabel: formatCreatedAt(data.createdAt),
       };
@@ -534,6 +747,11 @@ export async function loadAllPartnerRequests(): Promise<PartnerRequestRecord[]> 
         googlePlaceId:
           typeof data.googlePlaceId === 'string' && data.googlePlaceId ? data.googlePlaceId : undefined,
         coverImage: sanitizeCoverImage(typeof data.coverImage === 'string' ? data.coverImage : null) ?? undefined,
+        requestedDurationDays: sanitizePartnerDuration(data.requestedDurationDays),
+        paymentMethod: sanitizePartnerPaymentMethod(data.paymentMethod),
+        paymentTiming: sanitizePartnerPaymentTiming(data.paymentTiming),
+        paymentNote: typeof data.paymentNote === 'string' && data.paymentNote.trim() ? data.paymentNote.trim() : undefined,
+        quotedAmountNgn: typeof data.quotedAmountNgn === 'number' && Number.isInteger(data.quotedAmountNgn) && data.quotedAmountNgn >= 0 ? data.quotedAmountNgn : undefined,
         status: (data.status as PartnerRequestStatus) ?? 'pending',
         createdAtLabel: formatCreatedAt(data.createdAt),
       };

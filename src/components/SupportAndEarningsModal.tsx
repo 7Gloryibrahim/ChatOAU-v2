@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  ArrowDown,
   Building2,
   Check,
   CheckCircle2,
@@ -28,15 +29,30 @@ import {
 } from '../data/earningsData';
 import {
   compressImageToCoverDataUrl,
+  DEFAULT_PARTNER_PRICING,
+  formatNgn,
+  formatPartnerDuration,
+  formatPartnerPaymentMethod,
+  formatPartnerPaymentTiming,
+  getPartnerPriceNgn,
   loadMyPartnerRequests,
+  loadPartnerPricing,
   normalizeWebsiteUrl,
   PARTNER_CATEGORIES,
+  PARTNER_DURATION_OPTIONS,
+  PARTNER_PAYMENT_METHODS,
+  PARTNER_PAYMENT_TIMINGS,
   submitPartnerRequest,
   type PartnerCategory,
+  type PartnerDurationDays,
+  type PartnerPaymentMethod,
+  type PartnerPaymentTiming,
   type PartnerPresenceType,
+  type PartnerPricingTable,
   type PartnerRequestRecord,
   type PartnerTier,
 } from '../services/partnerStorage';
+import { notifyAdminByEmail } from '../services/notifyClient';
 
 interface PayPublicConfig {
   paystackReady: boolean;
@@ -122,6 +138,11 @@ export default function SupportAndEarningsModal({
   const [coverImage, setCoverImage] = useState<string>('');
   const [coverBusy, setCoverBusy] = useState(false);
   const [coverError, setCoverError] = useState<string | null>(null);
+  const [requestedDurationDays, setRequestedDurationDays] = useState<PartnerDurationDays>(30);
+  const [paymentMethod, setPaymentMethod] = useState<PartnerPaymentMethod>('transfer');
+  const [paymentTiming, setPaymentTiming] = useState<PartnerPaymentTiming>('after_approval');
+  const [paymentNote, setPaymentNote] = useState<string>('');
+  const [partnerPricing, setPartnerPricing] = useState<PartnerPricingTable>(DEFAULT_PARTNER_PRICING);
   const [myRequests, setMyRequests] = useState<PartnerRequestRecord[]>([]);
   const [submittedRequest, setSubmittedRequest] = useState<PartnerRequestRecord | null>(null);
 
@@ -164,6 +185,14 @@ export default function SupportAndEarningsModal({
         // Fallback options stay active
       });
 
+    loadPartnerPricing()
+      .then((table) => {
+        if (active) setPartnerPricing(table);
+      })
+      .catch(() => {
+        // Keep starter defaults
+      });
+
     if (userUid) {
       loadMyPartnerRequests(userUid)
         .then((list) => {
@@ -190,6 +219,16 @@ export default function SupportAndEarningsModal({
 
   const effectiveTierId =
     !isCustomSupport && supportAmount === 500 ? 'support-500' : 'custom';
+
+  const selectedPartnerFeeNgn = getPartnerPriceNgn(
+    partnerPricing,
+    partnerTier,
+    requestedDurationDays,
+  );
+  const standardWeekNgn = getPartnerPriceNgn(partnerPricing, 'standard', 7);
+  const standardMonthNgn = getPartnerPriceNgn(partnerPricing, 'standard', 30);
+  const featuredWeekNgn = getPartnerPriceNgn(partnerPricing, 'featured', 7);
+  const featuredMonthNgn = getPartnerPriceNgn(partnerPricing, 'featured', 30);
 
   const validateSupportForm = (): boolean => {
     const errors: FieldErrors = {};
@@ -323,9 +362,19 @@ export default function SupportAndEarningsModal({
           longitude: resolvedLoc.longitude,
           googlePlaceId: resolvedLoc.googlePlaceId,
           coverImage: coverImage || undefined,
+          requestedDurationDays,
+          paymentMethod,
+          paymentTiming,
+          paymentNote: paymentNote.trim() || undefined,
+          quotedAmountNgn: selectedPartnerFeeNgn,
         });
         setSubmittedRequest(created);
         setMyRequests((prev) => [created, ...prev]);
+        void notifyAdminByEmail({
+          kind: 'new_partner_request',
+          subject: `New Partner Request: ${created.businessName}`,
+          summary: `${created.applicantName} (${created.applicantEmail}) requested a ${created.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'} for ${formatPartnerDuration(created.requestedDurationDays)}${typeof created.quotedAmountNgn === 'number' ? ` (${formatNgn(created.quotedAmountNgn)})` : ''}.\nPayment: ${formatPartnerPaymentMethod(created.paymentMethod)} · ${formatPartnerPaymentTiming(created.paymentTiming)}${created.paymentNote ? `\nNote: ${created.paymentNote}` : ''}\nCategory: ${created.category}\nArea: ${created.zone}`,
+        });
         setBusinessName('');
         setTypedAddress('');
         setResolvedLocation(null);
@@ -336,6 +385,10 @@ export default function SupportAndEarningsModal({
         setSummary('');
         setCoverImage('');
         setCoverError(null);
+        setRequestedDurationDays(30);
+        setPaymentMethod('transfer');
+        setPaymentTiming('after_approval');
+        setPaymentNote('');
       } catch (err: unknown) {
         setServerError(
           err instanceof Error
@@ -623,28 +676,60 @@ export default function SupportAndEarningsModal({
                       Request saved for review!
                     </p>
                     <p>
-                      We received your request for <strong>{submittedRequest.businessName}</strong>. No payment is charged now—we&apos;ll review it and reach out to agree on price and duration (1, 2, 3, or 6 months).
+                      We received <strong>{submittedRequest.businessName}</strong> ({submittedRequest.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'} · <strong>{formatPartnerDuration(submittedRequest.requestedDurationDays)}</strong>{typeof submittedRequest.quotedAmountNgn === 'number' ? <> · <strong>{formatNgn(submittedRequest.quotedAmountNgn)}</strong></> : null} · {formatPartnerPaymentMethod(submittedRequest.paymentMethod)} · {formatPartnerPaymentTiming(submittedRequest.paymentTiming)}).
+                    </p>
+                    <p className="text-[11px] opacity-90">
+                      Nothing is charged automatically. Once we confirm the fee and receive payment, your business goes live for the full period you chose (no auto-debit when it ends).
                     </p>
                   </div>
+                  {submittedRequest.paymentMethod === 'transfer' && config?.bankTransfer && (
+                    <div className="rounded-lg bg-white/90 dark:bg-slate-900/70 border border-emerald-200 dark:border-emerald-800 px-3 py-2 flex items-center justify-between gap-2 text-[#0F2942] dark:text-slate-100">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                          Bank Transfer Account
+                        </p>
+                        <p className="text-xs font-bold tabular-nums">
+                          {config.bankTransfer.bankName} · {config.bankTransfer.accountNumber}
+                        </p>
+                        <p className="text-[11px] text-[#4B5563] dark:text-slate-300 truncate">
+                          {config.bankTransfer.accountName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!config.bankTransfer) return;
+                          void navigator.clipboard?.writeText(config.bankTransfer.accountNumber).then(() => {
+                            setCopiedAccount(true);
+                            window.setTimeout(() => setCopiedAccount(false), 1800);
+                          }).catch(() => {});
+                        }}
+                        className="min-h-[32px] px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-700 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        {copiedAccount ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedAccount ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     {config?.whatsappDigits && (
                       <a
                         href={`https://wa.me/${config.whatsappDigits}?text=${encodeURIComponent(
-                          `Hello ChatOAU, I just submitted a Campus Partner listing request for "${submittedRequest.businessName}" (${submittedRequest.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}). I'd like to discuss pricing and duration to go live.`,
+                          `Hello ChatOAU, I just submitted a Campus Partner listing request for "${submittedRequest.businessName}" (${submittedRequest.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}).\nDuration: ${formatPartnerDuration(submittedRequest.requestedDurationDays)}${typeof submittedRequest.quotedAmountNgn === 'number' ? `\nShown Fee: ${formatNgn(submittedRequest.quotedAmountNgn)}` : ''}\nPayment method: ${formatPartnerPaymentMethod(submittedRequest.paymentMethod)}\nWhen: ${formatPartnerPaymentTiming(submittedRequest.paymentTiming)}${submittedRequest.paymentNote ? `\nNote: ${submittedRequest.paymentNote}` : ''}\nPlease confirm the details so I can pay and go live!`,
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="min-h-[34px] px-3 rounded-lg bg-[#1E605A] text-white text-[11px] font-semibold hover:bg-[#184E49] inline-flex items-center gap-1.5"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
-                        Fast-track on WhatsApp
+                        Confirm &amp; Pay on WhatsApp
                       </a>
                     )}
                     <a
                       href={`mailto:${config?.supportEmail || BUILDER_EMAIL}?subject=${encodeURIComponent(
                         `ChatOAU Partner Listing — ${submittedRequest.businessName}`,
                       )}&body=${encodeURIComponent(
-                        `Hello ChatOAU,\n\nI just submitted a listing request for "${submittedRequest.businessName}" (${submittedRequest.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}).\nLet's discuss pricing and duration (1, 2, 3, or 6 months) to get it published.`,
+                        `Hello ChatOAU,\n\nI just submitted a listing request for "${submittedRequest.businessName}" (${submittedRequest.tier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'}).\nRequested Duration: ${formatPartnerDuration(submittedRequest.requestedDurationDays)}${typeof submittedRequest.quotedAmountNgn === 'number' ? `\nShown Fee: ${formatNgn(submittedRequest.quotedAmountNgn)}` : ''}\nPreferred Payment: ${formatPartnerPaymentMethod(submittedRequest.paymentMethod)}\nWhen I'll Pay: ${formatPartnerPaymentTiming(submittedRequest.paymentTiming)}${submittedRequest.paymentNote ? `\nNote / Ref: ${submittedRequest.paymentNote}` : ''}\n\nPlease confirm the details and next steps to publish my listing.`,
                       )}`}
                       className="min-h-[34px] px-3 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-slate-900/60 text-emerald-900 dark:text-emerald-200 text-[11px] font-semibold hover:bg-white inline-flex items-center gap-1.5"
                     >
@@ -655,50 +740,21 @@ export default function SupportAndEarningsModal({
                 </div>
               )}
 
-              <div className="rounded-xl bg-[#F8F8F6] dark:bg-slate-800/60 border border-[#0F2942]/10 dark:border-slate-800 p-3 text-xs text-[#4B5563] dark:text-slate-300 leading-relaxed">
-                <strong>How it works:</strong> 1) Submit your details here (stays hidden, no payment now). 2) ChatOAU contacts you via WhatsApp/Email to agree on price &amp; duration (1, 2, 3+ months). 3) Once paid, we approve and your business appears at the top of the Directory with WhatsApp, Call &amp; Map buttons.
-              </div>
-
-              <div>
-                <p className="text-xs font-medium text-[#374151] dark:text-slate-300 mb-1.5">
-                  Listing Plan <span className="text-[#9CA3AF]">(pricing agreed after review)</span>
+              {/* Step 1 intro with jump-to-prices shortcut */}
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#F8F8F6] dark:bg-slate-800/60 border border-[#0F2942]/10 dark:border-slate-700/80 px-3.5 py-2.5">
+                <p className="text-xs text-[#374151] dark:text-slate-200">
+                  <span className="font-bold text-[#0F2942] dark:text-white">Step 1 of 2:</span> Fill in your business details first — pricing &amp; payment are at the bottom.
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPartnerTier('standard')}
-                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
-                      partnerTier === 'standard'
-                        ? 'border-[#0F2942] bg-[#0F2942]/5 dark:border-amber-400 dark:bg-amber-400/10'
-                        : 'border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-[#0F2942] dark:text-white flex items-center gap-1.5">
-                      <Store className="w-3.5 h-3.5 text-[#0F2942] dark:text-amber-400" />
-                      Standard Listing
-                    </p>
-                    <p className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5 leading-snug">
-                      Directory card + WhatsApp, Call, Website &amp; Map buttons (1–6 months).
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPartnerTier('featured')}
-                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
-                      partnerTier === 'featured'
-                        ? 'border-[#C89B2B] bg-amber-50/80 dark:border-amber-400 dark:bg-amber-950/30'
-                        : 'border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-[#0F2942] dark:text-white flex items-center gap-1.5">
-                      <Star className="w-3.5 h-3.5 text-[#C89B2B] fill-[#C89B2B]" />
-                      Featured Top Spot
-                    </p>
-                    <p className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5 leading-snug">
-                      Pinned first with gold highlight + priority Sponsored chat mention.
-                    </p>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    document.getElementById('partner-payment-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="shrink-0 text-[11px] font-semibold text-[#0F2942] dark:text-amber-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  See prices
+                  <ArrowDown className="w-3 h-3" />
+                </button>
               </div>
 
               {/* Optional Shop Photo / Flyer / Banner Card Cover */}
@@ -1053,43 +1109,6 @@ export default function SupportAndEarningsModal({
                 )}
               </div>
 
-              {myRequests.length > 0 && (
-                <div className="pt-2 border-t border-[#0F2942]/10 dark:border-slate-800 space-y-1.5">
-                  <p className="text-[11px] font-semibold text-[#6B7280] dark:text-slate-400">
-                    Your submitted requests
-                  </p>
-                  {myRequests.slice(0, 3).map((req) => (
-                    <div
-                      key={req.id}
-                      className="rounded-lg bg-[#F8F8F6] dark:bg-slate-800/70 px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="font-medium text-[#0F2942] dark:text-white truncate">
-                        {req.businessName}
-                        {req.tier === 'featured' && (
-                          <span className="ml-1.5 text-[10px] font-semibold text-[#B8860B] dark:text-amber-400">
-                            · Featured
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
-                          req.status === 'approved'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
-                            : req.status === 'rejected'
-                              ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
-                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
-                        }`}
-                      >
-                        {req.status === 'approved'
-                          ? 'Live in Directory'
-                          : req.status === 'rejected'
-                            ? 'Declined'
-                            : 'Pending review'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           )}
 
@@ -1162,16 +1181,360 @@ export default function SupportAndEarningsModal({
             </p>
           )}
 
+          {/* Step 2 (Partner only): Plan, Duration Pricing & Payment — placed LAST right before Submit */}
+          {activeTab === 'partner' && (
+            <div
+              id="partner-payment-section"
+              className="pt-4 border-t-2 border-[#0F2942]/12 dark:border-slate-700 space-y-4 scroll-mt-20"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-[#0F2942] dark:text-white">
+                  Step 2 of 2 · Plan, Pricing &amp; Payment
+                </h3>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 shrink-0">
+                  No upfront charge
+                </span>
+              </div>
+
+              {/* Unmistakable, calm navy-and-gold explainer card */}
+              <div className="rounded-xl border border-[#C89B2B]/45 border-l-4 border-l-[#C89B2B] bg-amber-50/80 dark:bg-amber-950/25 p-3.5 space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#9A6F00] dark:text-amber-400 shrink-0" />
+                  <p className="text-xs font-bold text-[#0F2942] dark:text-amber-200">
+                    How payment &amp; duration work
+                  </p>
+                </div>
+                <ol className="space-y-1.5 text-xs text-[#374151] dark:text-slate-200">
+                  <li className="flex items-start gap-2">
+                    <span className="w-4 h-4 rounded-full bg-[#0F2942] dark:bg-amber-400 text-white dark:text-[#0F2942] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      1
+                    </span>
+                    <span>
+                      <strong>Submit your request</strong> — nothing is deducted or charged right now.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="w-4 h-4 rounded-full bg-[#0F2942] dark:bg-amber-400 text-white dark:text-[#0F2942] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      2
+                    </span>
+                    <span>
+                      <strong>We review &amp; confirm</strong> on WhatsApp or Email, then you pay the fee shown below.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="w-4 h-4 rounded-full bg-[#0F2942] dark:bg-amber-400 text-white dark:text-[#0F2942] text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                      3
+                    </span>
+                    <span>
+                      <strong>Go live immediately</strong> — your listing pauses automatically when your paid time ends (no surprise renewal charge).
+                    </span>
+                  </li>
+                </ol>
+              </div>
+
+              {/* Listing Plan */}
+              <div>
+                <p className="text-xs font-semibold text-[#0F2942] dark:text-white mb-1.5">
+                  Choose Listing Plan
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPartnerTier('standard')}
+                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      partnerTier === 'standard'
+                        ? 'border-[#0F2942] bg-[#0F2942]/5 dark:border-amber-400 dark:bg-amber-400/10'
+                        : 'border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-[#0F2942] dark:text-white flex items-center gap-1.5">
+                      <Store className="w-3.5 h-3.5 text-[#0F2942] dark:text-amber-400" />
+                      Standard Listing
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#008751] dark:text-emerald-400 mt-1 tabular-nums">
+                      {formatNgn(standardWeekNgn)}/wk · {formatNgn(standardMonthNgn)}/mo
+                    </p>
+                    <p className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5 leading-snug">
+                      Directory card + WhatsApp, Call, Website &amp; Map buttons.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPartnerTier('featured')}
+                    className={`rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                      partnerTier === 'featured'
+                        ? 'border-[#C89B2B] bg-amber-50/80 dark:border-amber-400 dark:bg-amber-950/30'
+                        : 'border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-[#0F2942] dark:text-white flex items-center gap-1.5">
+                      <Star className="w-3.5 h-3.5 text-[#C89B2B] fill-[#C89B2B]" />
+                      Featured Top Spot
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#9A6F00] dark:text-amber-400 mt-1 tabular-nums">
+                      {formatNgn(featuredWeekNgn)}/wk · {formatNgn(featuredMonthNgn)}/mo
+                    </p>
+                    <p className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5 leading-snug">
+                      Pinned first with gold highlight + priority Sponsored chat mention.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Duration & Payment Preference */}
+              <div className="rounded-xl border border-[#0F2942]/12 dark:border-slate-700 bg-[#FAF9F5] dark:bg-slate-800/50 p-3.5 space-y-3.5">
+                <div>
+                  <p className="text-xs font-semibold text-[#0F2942] dark:text-white mb-2">
+                    How long should your business be showcased?
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {PARTNER_DURATION_OPTIONS.map((opt) => {
+                      const active = requestedDurationDays === opt.days;
+                      const priceNgn = getPartnerPriceNgn(partnerPricing, partnerTier, opt.days);
+                      const monthlyBase = getPartnerPriceNgn(partnerPricing, partnerTier, 30);
+                      const monthsEquiv = opt.days / 30;
+                      const fullPrice = monthlyBase * monthsEquiv;
+                      const savingsPct =
+                        opt.days > 30 && fullPrice > 0 && priceNgn < fullPrice
+                          ? Math.round(((fullPrice - priceNgn) / fullPrice) * 100)
+                          : 0;
+                      return (
+                        <button
+                          key={opt.days}
+                          type="button"
+                          onClick={() => setRequestedDurationDays(opt.days)}
+                          className={`rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#0F2942] bg-[#0F2942] text-white dark:border-amber-400 dark:bg-amber-400 dark:text-[#0F2942]'
+                              : 'border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#111827] dark:text-slate-100 hover:border-[#0F2942]/35'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-semibold">
+                              {opt.shortLabel}
+                            </span>
+                            {savingsPct >= 5 && (
+                              <span
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                  active
+                                    ? 'bg-amber-400/25 text-amber-200 dark:bg-[#0F2942]/20 dark:text-[#0F2942]'
+                                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                }`}
+                              >
+                                -{savingsPct}%
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className={`font-display text-sm font-bold mt-0.5 tabular-nums ${
+                              active ? 'text-white dark:text-[#0F2942]' : 'text-[#0F2942] dark:text-amber-300'
+                            }`}
+                          >
+                            {formatNgn(priceNgn)}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live Fee Summary Strip */}
+                <div className="rounded-lg bg-white dark:bg-slate-900 border border-[#0F2942]/12 dark:border-slate-700 px-3 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-[#0F2942] dark:text-white truncate">
+                      {partnerTier === 'featured' ? 'Featured Top Spot' : 'Standard Listing'} · {formatPartnerDuration(requestedDurationDays)}
+                    </p>
+                    <p className="text-[10px] text-[#6B7280] dark:text-slate-400">
+                      Pay after approval · pauses automatically when time ends
+                    </p>
+                  </div>
+                  <p className="font-display text-lg font-bold text-[#0F2942] dark:text-amber-300 tabular-nums shrink-0">
+                    {formatNgn(selectedPartnerFeeNgn)}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs font-semibold text-[#0F2942] dark:text-white mb-1.5">
+                    How would you like to pay?
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    {PARTNER_PAYMENT_METHODS.map((m) => {
+                      const active = paymentMethod === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setPaymentMethod(m.id)}
+                          className={`rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#008751] bg-emerald-50/80 dark:border-emerald-500 dark:bg-emerald-950/30'
+                              : 'border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900'
+                          }`}
+                        >
+                          <p className="text-xs font-semibold text-[#0F2942] dark:text-white">
+                            {m.label}
+                          </p>
+                          <p className="text-[10px] text-[#6B7280] dark:text-slate-400">
+                            {m.hint}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {paymentMethod === 'transfer' && (
+                  config?.bankTransfer ? (
+                    <div className="rounded-lg bg-white dark:bg-slate-900 border border-[#0F2942]/12 dark:border-slate-700 px-3 py-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#008751] dark:text-emerald-400">
+                          Transfer {formatNgn(selectedPartnerFeeNgn)} (after review confirms)
+                        </p>
+                        <p className="text-xs font-bold text-[#0F2942] dark:text-white tabular-nums">
+                          {config.bankTransfer.bankName} · {config.bankTransfer.accountNumber}
+                        </p>
+                        <p className="text-[11px] text-[#4B5563] dark:text-slate-300 truncate">
+                          {config.bankTransfer.accountName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!config.bankTransfer) return;
+                          void navigator.clipboard?.writeText(config.bankTransfer.accountNumber).then(() => {
+                            setCopiedAccount(true);
+                            window.setTimeout(() => setCopiedAccount(false), 1800);
+                          }).catch(() => {});
+                        }}
+                        className="min-h-[32px] px-2.5 rounded-lg border border-[#0F2942]/20 dark:border-slate-600 text-[11px] font-semibold text-[#0F2942] dark:text-slate-100 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        {copiedAccount ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedAccount ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#4B5563] dark:text-slate-300">
+                      Bank transfer details will be shared right after we review your request and confirm your <strong>{formatNgn(selectedPartnerFeeNgn)}</strong> listing.
+                    </p>
+                  )
+                )}
+
+                {paymentMethod === 'paystack' && (
+                  <p className="text-[11px] text-[#4B5563] dark:text-slate-300">
+                    We&apos;ll send you a Paystack payment link for <strong>{formatNgn(selectedPartnerFeeNgn)}</strong> ({formatPartnerDuration(requestedDurationDays)}) right after approval.
+                  </p>
+                )}
+
+                {paymentMethod === 'whatsapp' && (
+                  <p className="text-[11px] text-[#4B5563] dark:text-slate-300">
+                    After you submit, tap <strong>Confirm &amp; Pay on WhatsApp</strong> to confirm your <strong>{formatNgn(selectedPartnerFeeNgn)}</strong> slot and start date directly with ChatOAU.
+                  </p>
+                )}
+
+                <div>
+                  <p className="text-xs font-medium text-[#374151] dark:text-slate-300 mb-1.5">
+                    When do you plan to pay?
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PARTNER_PAYMENT_TIMINGS.map((t) => {
+                      const active = paymentTiming === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setPaymentTiming(t.id)}
+                          className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#0F2942] bg-[#0F2942]/8 text-[#0F2942] font-semibold dark:border-amber-400 dark:bg-amber-400/15 dark:text-amber-200'
+                              : 'border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#4B5563] dark:text-slate-300'
+                          }`}
+                        >
+                          {t.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[#374151] dark:text-slate-300 mb-1">
+                    Payment Note / Transfer Ref{' '}
+                    <span className="text-[#9CA3AF]">(optional — sender name, preferred start date, or receipt ref)</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    value={paymentNote}
+                    onChange={(e) => setPaymentNote(e.target.value)}
+                    placeholder="e.g., Paying from GTBank (Ade Ventures) or start next Monday"
+                    className="w-full min-h-[38px] rounded-lg border border-[#0F2942]/15 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs text-[#111827] dark:text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Action Footer */}
           <div className="pt-2 border-t border-[#0F2942]/10 dark:border-slate-800 space-y-3">
             {activeTab === 'partner' ? (
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold hover:bg-[#193B5E] disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                {submitting ? 'Submitting Request...' : 'Submit Listing Request'}
-              </button>
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold hover:bg-[#193B5E] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {submitting
+                      ? 'Submitting Request...'
+                      : `Submit Listing Request · ${formatNgn(selectedPartnerFeeNgn)}`}
+                  </button>
+                  <p className="text-[11px] text-center text-[#6B7280] dark:text-slate-400">
+                    Nothing is charged today — you only pay after your listing is reviewed.
+                  </p>
+                </div>
+
+                {myRequests.length > 0 && (
+                  <div className="pt-2 border-t border-[#0F2942]/10 dark:border-slate-800 space-y-1.5">
+                    <p className="text-[11px] font-semibold text-[#6B7280] dark:text-slate-400">
+                      Your submitted requests
+                    </p>
+                    {myRequests.slice(0, 3).map((req) => (
+                      <div
+                        key={req.id}
+                        className="rounded-lg bg-[#F8F8F6] dark:bg-slate-800/70 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="font-medium text-[#0F2942] dark:text-white truncate">
+                          {req.businessName}
+                          {req.tier === 'featured' && (
+                            <span className="ml-1.5 text-[10px] font-semibold text-[#B8860B] dark:text-amber-400">
+                              · Featured
+                            </span>
+                          )}
+                          <span className="ml-1.5 text-[10px] font-normal text-[#6B7280] dark:text-slate-400">
+                            · {formatPartnerDuration(req.requestedDurationDays)}
+                            {typeof req.quotedAmountNgn === 'number' ? ` · ${formatNgn(req.quotedAmountNgn)}` : ''}
+                          </span>
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 ${
+                            req.status === 'approved'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : req.status === 'rejected'
+                                ? 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                          }`}
+                        >
+                          {req.status === 'approved'
+                            ? 'Live in Directory'
+                            : req.status === 'rejected'
+                              ? 'Declined'
+                              : 'Pending review'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : (
               <>
                 <div className="flex items-center justify-between text-sm">

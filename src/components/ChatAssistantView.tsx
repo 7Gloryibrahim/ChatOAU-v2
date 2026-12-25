@@ -58,6 +58,7 @@ import type { ThemeMode } from '../hooks/useTheme';
 import { PWAInstallButton } from './PWAInstallControls';
 import CampusSponsorSlot from './CampusSponsorSlot';
 import FestiveGreetingBanner from './FestiveGreetingBanner';
+import NextClassBanner from './NextClassBanner';
 
 function getWorkingPhrase(elapsedSeconds: number): string {
   if (elapsedSeconds < 3) return 'Thinking…';
@@ -1540,6 +1541,12 @@ export default function ChatAssistantView({
                 </div>
                 </div>
               </div>
+
+              <NextClassBanner
+                userUid={userProfile.uid}
+                onOpenMapRoute={onOpenMapRoute}
+                onNavigateSection={onNavigateSection}
+              />
 
               <CampusSponsorSlot
                 partners={activePartners}

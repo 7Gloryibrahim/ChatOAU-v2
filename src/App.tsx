@@ -9,6 +9,7 @@ import {
 } from 'react-router';
 import { onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
+  AlertTriangle,
   BookOpen,
   Building2,
   Compass,
@@ -19,6 +20,7 @@ import {
   MessageSquare,
   Moon,
   Sun,
+  X,
 } from 'lucide-react';
 import AcademicsView from './components/AcademicsView';
 import AuthGateView, {
@@ -30,6 +32,7 @@ import ChatAssistantView from './components/ChatAssistantView';
 import DirectoryView from './components/DirectoryView';
 import FreshersGuideView from './components/FreshersGuideView';
 import MobileSideMenu from './components/MobileSideMenu';
+import NotificationCenter from './components/NotificationCenter';
 import { OfflineIndicator } from './components/PWAInstallControls';
 import SupportAndEarningsModal, {
   type VerifiedPaymentReceipt,
@@ -48,6 +51,8 @@ import {
   updateUserBirthday,
 } from './services/chatStorage';
 import {
+  getPartnerExpiryState,
+  isPartnerAdmin,
   isPartnerListingExpired,
   loadPartnerListings,
 } from './services/partnerStorage';
@@ -171,6 +176,19 @@ export default function App() {
   const [verifiedReceipt, setVerifiedReceipt] = useState<VerifiedPaymentReceipt | null>(null);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [activePartners, setActivePartners] = useState<SponsoredPartnerSummary[]>([]);
+  const [adminExpiryCounts, setAdminExpiryCounts] = useState<{
+    expired: number;
+    expiring: number;
+    names: string[];
+  }>({ expired: 0, expiring: 0, names: [] });
+  const [expiryDismissedToday, setExpiryDismissedToday] = useState<boolean>(() => {
+    try {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      return window.localStorage.getItem('chatoau_expiry_alert_dismissed') === todayKey;
+    } catch {
+      return false;
+    }
+  });
   const gps = useUserLocation();
   const { themeMode, isDark, setThemeMode, toggleDarkLight } = useTheme();
 
@@ -303,13 +321,16 @@ export default function App() {
     return unsubscribe;
   }, [authReady, uid]);
 
+  const isAdminUser = isPartnerAdmin(userProfile?.email || firebaseUser?.email);
+
   const refreshActivePartners = useCallback(async () => {
     if (!authReady || !uid) {
       setActivePartners([]);
+      setAdminExpiryCounts({ expired: 0, expiring: 0, names: [] });
       return;
     }
     try {
-      const list = await loadPartnerListings(false);
+      const list = await loadPartnerListings(isAdminUser);
       setActivePartners(
         list
           .filter((item) => item.active && !isPartnerListingExpired(item))
@@ -334,14 +355,48 @@ export default function App() {
             coverImage: item.coverImage,
           })),
       );
+      if (isAdminUser) {
+        let expired = 0;
+        let expiring = 0;
+        const flaggedNames: string[] = [];
+        for (const item of list) {
+          const st = getPartnerExpiryState(item.expiresAtDate).status;
+          if (st === 'expired') {
+            expired += 1;
+            flaggedNames.push(item.name);
+          } else if (st === 'expiring') {
+            expiring += 1;
+            flaggedNames.push(item.name);
+          }
+        }
+        setAdminExpiryCounts({
+          expired,
+          expiring,
+          names: flaggedNames.slice(0, 3),
+        });
+      } else {
+        setAdminExpiryCounts({ expired: 0, expiring: 0, names: [] });
+      }
     } catch {
       // Keep chat functional even if partner cache fetch fails
     }
-  }, [authReady, uid]);
+  }, [authReady, uid, isAdminUser]);
 
   useEffect(() => {
     void refreshActivePartners();
   }, [refreshActivePartners]);
+
+  const adminExpiryTotal = adminExpiryCounts.expired + adminExpiryCounts.expiring;
+
+  const handleDismissExpiryAlert = () => {
+    setExpiryDismissedToday(true);
+    try {
+      const todayKey = new Date().toISOString().slice(0, 10);
+      window.localStorage.setItem('chatoau_expiry_alert_dismissed', todayKey);
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   const activeSession =
     sessions.find((s) => s.id === activeSessionId) ??
@@ -1031,11 +1086,30 @@ export default function App() {
                 }
               >
                 {item.label}
+                {item.id === 'directory' && isAdminUser && adminExpiryTotal > 0 && (
+                  <span
+                    className={`ml-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold inline-flex items-center justify-center text-white tabular-nums ${
+                      adminExpiryCounts.expired > 0 ? 'bg-red-600' : 'bg-amber-600'
+                    }`}
+                    title={`${adminExpiryCounts.expired} expired, ${adminExpiryCounts.expiring} ending soon`}
+                  >
+                    {adminExpiryTotal}
+                  </span>
+                )}
               </NavLink>
             ))}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <NotificationCenter
+              userUid={userProfile.uid}
+              displayName={userProfile.preferredCallName || userProfile.firstName || 'Student'}
+              birthday={userProfile.birthday}
+              isAdmin={isAdminUser}
+              adminExpiryCounts={adminExpiryCounts}
+              onNavigatePath={(path) => navigate(path)}
+              onOpenMapRoute={handleOpenMapRoute}
+            />
             <button
               type="button"
               onClick={toggleDarkLight}
@@ -1097,6 +1171,16 @@ export default function App() {
           </NavLink>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          <NotificationCenter
+            userUid={userProfile.uid}
+            displayName={userProfile.preferredCallName || userProfile.firstName || 'Student'}
+            birthday={userProfile.birthday}
+            isAdmin={isAdminUser}
+            adminExpiryCounts={adminExpiryCounts}
+            onNavigatePath={(path) => navigate(path)}
+            onOpenMapRoute={handleOpenMapRoute}
+            compact
+          />
           <button
             type="button"
             onClick={() => handleOpenSupport('support-500')}
@@ -1124,6 +1208,70 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {/* Admin-only Expired / Ending Soon Deal Alert Banner */}
+      {isAdminUser && adminExpiryTotal > 0 && !expiryDismissedToday && location.pathname !== '/directory' && (
+        <div
+          className={`border-b px-3 sm:px-6 py-2.5 ${
+            adminExpiryCounts.expired > 0
+              ? 'bg-red-50 dark:bg-red-950/35 border-red-200 dark:border-red-900/70 text-red-950 dark:text-red-100'
+              : 'bg-amber-50 dark:bg-amber-950/35 border-amber-200 dark:border-amber-900/70 text-amber-950 dark:text-amber-100'
+          }`}
+          role="status"
+        >
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-start sm:items-center gap-2 min-w-0">
+              <AlertTriangle
+                className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${
+                  adminExpiryCounts.expired > 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              />
+              <p className="text-xs leading-snug">
+                <strong>
+                  {adminExpiryCounts.expired > 0
+                    ? `${adminExpiryCounts.expired} business ${adminExpiryCounts.expired === 1 ? 'deal' : 'deals'} expired`
+                    : `${adminExpiryCounts.expiring} business ${adminExpiryCounts.expiring === 1 ? 'deal' : 'deals'} ending soon`}
+                  {adminExpiryCounts.expired > 0 && adminExpiryCounts.expiring > 0
+                    ? ` · ${adminExpiryCounts.expiring} ending soon`
+                    : ''}
+                  :
+                </strong>{' '}
+                {adminExpiryCounts.names.join(', ')}
+                {adminExpiryTotal > adminExpiryCounts.names.length ? ` +${adminExpiryTotal - adminExpiryCounts.names.length} more` : ''}.{' '}
+                <span className="opacity-85">
+                  {adminExpiryCounts.expired > 0
+                    ? 'Already hidden from students — remind to renew or cancel.'
+                    : 'Remind them before their paid period ends.'}
+                </span>
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigate('/directory?panel=expiring')}
+                className={`min-h-[30px] px-3 rounded-lg text-xs font-semibold text-white cursor-pointer ${
+                  adminExpiryCounts.expired > 0
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                }`}
+              >
+                Review Deals
+              </button>
+              <button
+                type="button"
+                onClick={handleDismissExpiryAlert}
+                aria-label="Dismiss deal expiry alert for today"
+                className="min-h-[30px] px-2 rounded-lg text-xs font-medium opacity-75 hover:opacity-100 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Later
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-20 md:pb-8">
@@ -1206,6 +1354,7 @@ export default function App() {
             path="/academics"
             element={
               <AcademicsView
+                userUid={userProfile.uid}
                 onAskChat={handleAskChatFromSection}
                 onOpenMapRoute={handleOpenMapRoute}
               />
@@ -1236,7 +1385,18 @@ export default function App() {
             >
               {({ isActive }) => (
                 <>
-                  {renderMobileIcon(item.id, isActive)}
+                  <span className="relative inline-flex">
+                    {renderMobileIcon(item.id, isActive)}
+                    {item.id === 'directory' && isAdminUser && adminExpiryTotal > 0 && (
+                      <span
+                        className={`absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-bold flex items-center justify-center text-white tabular-nums ${
+                          adminExpiryCounts.expired > 0 ? 'bg-red-600' : 'bg-amber-600'
+                        }`}
+                      >
+                        {adminExpiryTotal}
+                      </span>
+                    )}
+                  </span>
                   <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
                     {item.mobileLabel}
                   </span>

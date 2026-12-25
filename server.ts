@@ -13,6 +13,16 @@ import {
   handleVerifyPayment,
   type InitializePaymentInput,
 } from './server/payHandler.ts';
+import {
+  getPublicNotifyConfig,
+  handleSendAdminNotification,
+  type NotifyEmailInput,
+} from './server/notifyHandler.ts';
+import {
+  getPublicPushConfig,
+  handlePushRequest,
+  type PushRequestBody,
+} from './server/pushHandler.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,6 +66,35 @@ async function startServer() {
     const result = await handleInitializePayment(
       (req.body ?? {}) as InitializePaymentInput,
       origin,
+      clientKey,
+    );
+    res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/notify', (_req, res) => {
+    res.status(200).json(getPublicNotifyConfig());
+  });
+
+  app.post('/api/notify', async (req, res) => {
+    const clientKey = req.ip || 'local';
+    const result = await handleSendAdminNotification(
+      (req.body ?? {}) as NotifyEmailInput,
+      clientKey,
+    );
+    res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/push', (_req, res) => {
+    res.status(200).json(getPublicPushConfig());
+  });
+
+  app.post('/api/push', async (req, res) => {
+    const clientKey = req.ip || 'local';
+    const authHeader =
+      typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+    const result = await handlePushRequest(
+      (req.body ?? {}) as PushRequestBody,
+      authHeader,
       clientKey,
     );
     res.status(result.status).json(result.body);

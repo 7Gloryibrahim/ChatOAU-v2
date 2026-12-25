@@ -6,9 +6,11 @@ import {
   OAU_GRADE_SCALE,
   classifyOauCgpa,
 } from '../data/oauCampusData';
+import ClassTimetableCard from './ClassTimetableCard';
 import type { AttachedContext, MapNavigationRequest } from '../types';
 
 interface AcademicsViewProps {
+  userUid: string;
   onAskChat: (context: AttachedContext, prompt?: string) => void;
   onOpenMapRoute: (req: MapNavigationRequest) => void;
 }
@@ -37,7 +39,7 @@ const INITIAL_COURSES: CourseRow[] = [
   { id: 'c5', code: 'SER 001', units: 2, grade: 'A' },
 ];
 
-export default function AcademicsView({ onAskChat, onOpenMapRoute }: AcademicsViewProps) {
+export default function AcademicsView({ userUid, onAskChat, onOpenMapRoute }: AcademicsViewProps) {
   const [courses, setCourses] = useState<CourseRow[]>(INITIAL_COURSES);
   const [prevUnits, setPrevUnits] = useState<string>('0');
   const [prevCgpa, setPrevCgpa] = useState<string>('0.00');
@@ -102,9 +104,12 @@ export default function AcademicsView({ onAskChat, onOpenMapRoute }: AcademicsVi
           Academic Information &amp; GPA Planner
         </h1>
         <p className="text-sm text-[#4B5563] dark:text-slate-300 mt-2 max-w-3xl leading-relaxed">
-          Calculate your Harmattan or Rain semester GPA, project your cumulative CGPA under Obafemi Awolowo University&apos;s 5.0 scale, and review academic procedures across faculties.
+          Calculate your Harmattan or Rain semester GPA, project your cumulative CGPA under Obafemi Awolowo University&apos;s 5.0 scale, save your weekly class timetable, and review academic procedures across faculties.
         </p>
       </div>
+
+      {/* Personal Class Timetable */}
+      <ClassTimetableCard userUid={userUid} onOpenMapRoute={onOpenMapRoute} />
 
       {/* GPA Calculator + 5.0 Scale Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

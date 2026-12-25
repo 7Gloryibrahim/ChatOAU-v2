@@ -326,6 +326,32 @@
           "description": "Optional compressed shop photo, banner, or flyer (data:image/jpeg|png|webp;base64 or https:// URL).",
           "maxLength": 180000
         },
+        "requestedDurationDays": {
+          "type": "integer",
+          "description": "Optional showcase duration requested by the business owner (7, 30, 60, 90, 180, or 365 days).",
+          "enum": [7, 30, 60, 90, 180, 365]
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["transfer", "paystack", "whatsapp"],
+          "description": "Optional preferred payment method selected by the business owner."
+        },
+        "paymentTiming": {
+          "type": "string",
+          "enum": ["pay_now", "after_approval", "discuss_first"],
+          "description": "Optional indicator of when the business owner plans to complete payment."
+        },
+        "paymentNote": {
+          "type": "string",
+          "description": "Optional sender name, bank transfer reference, or scheduling note.",
+          "maxLength": 200
+        },
+        "quotedAmountNgn": {
+          "type": "integer",
+          "description": "Optional informational snapshot of the Naira fee shown for the selected plan and duration at submission time.",
+          "minimum": 0,
+          "maximum": 5000000
+        },
         "status": {
           "type": "string",
           "enum": ["pending", "approved", "rejected"],
@@ -579,6 +605,131 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PartnerPricingConfig": {
+      "title": "PartnerPricingConfig",
+      "description": "Admin-managed Naira pricing table for Standard and Featured directory listings across each showcase duration.",
+      "type": "object",
+      "properties": {
+        "standard": {
+          "type": "object",
+          "description": "Map of duration days ('7','30','60','90','180','365') to integer Naira price for Standard Listing."
+        },
+        "featured": {
+          "type": "object",
+          "description": "Map of duration days ('7','30','60','90','180','365') to integer Naira price for Featured Top Spot."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin who saved the pricing table.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pricing table was last updated."
+        }
+      },
+      "required": ["standard", "featured", "updatedBy", "updatedAt"]
+    },
+    "PartnerStats": {
+      "title": "PartnerStats",
+      "description": "Aggregate click counters for an approved Campus Partner listing so the admin can share performance stats during renewals.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "description": "Matching PartnerListing document ID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "whatsappClicks": {
+          "type": "integer",
+          "description": "Total taps on the listing's WhatsApp button.",
+          "minimum": 0
+        },
+        "callClicks": {
+          "type": "integer",
+          "description": "Total taps on the listing's Call button.",
+          "minimum": 0
+        },
+        "websiteClicks": {
+          "type": "integer",
+          "description": "Total taps on the listing's Website button.",
+          "minimum": 0
+        },
+        "mapClicks": {
+          "type": "integer",
+          "description": "Total taps on the listing's Map pin button.",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest recorded click."
+        }
+      },
+      "required": ["listingId", "whatsappClicks", "callClicks", "websiteClicks", "mapClicks", "updatedAt"]
+    },
+    "TimetableEntry": {
+      "title": "TimetableEntry",
+      "description": "A single weekly class slot inside a student's private timetable.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "courseCode": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "courseTitle": { "type": "string", "maxLength": 80 },
+        "dayOfWeek": { "type": "integer", "description": "1=Mon through 6=Sat." },
+        "startTime": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "minLength": 5, "maxLength": 5 },
+        "endTime": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "minLength": 5, "maxLength": 5 },
+        "venue": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "campusLocationId": { "type": "string", "maxLength": 64 },
+        "lecturer": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "courseCode", "dayOfWeek", "startTime", "endTime", "venue", "createdAt", "updatedAt"]
+    },
+    "CampusPost": {
+      "title": "CampusPost",
+      "description": "Admin-moderated Lost & Found or Roommate Finder post submitted by a verified OAU student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "type": { "type": "string", "enum": ["lost", "found", "roommate"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 90 },
+        "details": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "area": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "contactPhone": { "type": "string", "minLength": 7, "maxLength": 30 },
+        "budget": { "type": "string", "maxLength": 40 },
+        "genderPref": { "type": "string", "enum": ["any", "male", "female"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "authorName", "type", "title", "details", "area", "contactPhone", "status", "createdAt", "updatedAt"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Device Web Push subscription owned by a verified user for closed-app notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "endpoint": { "type": "string", "minLength": 10, "maxLength": 1200, "pattern": "^https://.+" },
+        "p256dh": { "type": "string", "minLength": 10, "maxLength": 300 },
+        "auth": { "type": "string", "minLength": 8, "maxLength": 150 },
+        "leadMins": { "type": "integer", "description": "Class reminder lead minutes (10, 15, or 30)." },
+        "isAdminDevice": { "type": "boolean" },
+        "userAgent": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "endpoint", "p256dh", "auth", "leadMins", "isAdminDevice", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -605,6 +756,26 @@
     "/alertSubscribers/{subscriberId}": {
       "schema": { "$ref": "#/entities/AlertSubscriber" },
       "description": "Opt-in free OAU update alert subscribers readable only by the subscriber or verified admin."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PartnerPricingConfig" },
+      "description": "App-wide admin-editable configuration (currently partnerPricing only). Verified users may get; only admin may write."
+    },
+    "/partnerStats/{listingId}": {
+      "schema": { "$ref": "#/entities/PartnerStats" },
+      "description": "Sponsor click counters incremented atomically by verified students and read exclusively by admin."
+    },
+    "/users/{userId}/timetable/{entryId}": {
+      "schema": { "$ref": "#/entities/TimetableEntry" },
+      "description": "Owner-only weekly class timetable entries powering the Next Class card."
+    },
+    "/campusPosts/{postId}": {
+      "schema": { "$ref": "#/entities/CampusPost" },
+      "description": "Admin-moderated Lost & Found and Roommate Board posts."
+    },
+    "/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Per-device Web Push subscriptions readable only by the owner or verified admin."
     }
   }
 }

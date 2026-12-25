@@ -10,8 +10,10 @@ import {
 } from 'lucide-react';
 import {
   buildPartnerWhatsAppUrl,
+  normalizePartnerPhone,
   sanitizeCoverImage,
 } from '../services/partnerStorage';
+import { recordPartnerClick } from '../services/partnerStatsStorage';
 import type { MapNavigationRequest, SponsoredPartnerSummary } from '../types';
 
 interface CampusSponsorSlotProps {
@@ -76,7 +78,8 @@ export default function CampusSponsorSlot({
   const activeIndex = index % ordered.length;
   const partner = ordered[activeIndex];
   const cover = sanitizeCoverImage(partner.coverImage);
-  const waUrl = buildPartnerWhatsAppUrl(partner.whatsappPhone ?? partner.contactInfo, partner.name);
+  const parsedPhone = normalizePartnerPhone(partner.whatsappPhone ?? partner.contactInfo);
+  const waUrl = parsedPhone ? buildPartnerWhatsAppUrl(partner.name, parsedPhone.waDigits) : null;
   const webUrl = getSafeExternalUrl(partner.websiteUrl);
   const canOpenMap =
     partner.presenceType !== 'online' &&
@@ -160,6 +163,7 @@ export default function CampusSponsorSlot({
                 href={waUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => recordPartnerClick(partner.id, 'whatsapp')}
                 className="min-h-[32px] px-2.5 rounded-lg bg-[#008751] hover:bg-[#007043] text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
@@ -170,6 +174,7 @@ export default function CampusSponsorSlot({
               <button
                 type="button"
                 onClick={() => {
+                  recordPartnerClick(partner.id, 'map');
                   const hasCoords =
                     typeof partner.latitude === 'number' &&
                     typeof partner.longitude === 'number' &&
@@ -208,6 +213,7 @@ export default function CampusSponsorSlot({
                 href={webUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => recordPartnerClick(partner.id, 'website')}
                 className="min-h-[32px] px-2.5 rounded-lg border border-[#0F2942]/18 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-[#F1EFEA] dark:hover:bg-slate-800 text-[#0F2942] dark:text-slate-100 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
