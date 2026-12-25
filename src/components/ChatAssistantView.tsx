@@ -1843,11 +1843,11 @@ export default function ChatAssistantView({
         {/* Composer */}
         <form
           onSubmit={handleSubmit}
-          className="border-t border-[#0F2942]/10 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-6 py-3"
+          className="relative z-20 shrink-0 border-t-2 border-[#C89B2B]/60 dark:border-amber-500/45 bg-[#F3F2EE] dark:bg-slate-950 px-3 sm:px-6 pt-2.5 pb-3 shadow-[0_-8px_24px_rgba(15,41,66,0.08)] dark:shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           <div className="max-w-3xl mx-auto space-y-2">
             {attachedContext && (
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-[#F8F8F6] dark:bg-slate-800 px-3 py-2 border border-[#0F2942]/12 dark:border-slate-700">
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-white dark:bg-slate-800 px-3 py-2 border border-[#0F2942]/15 dark:border-slate-700 shadow-xs">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#0F2942] dark:text-amber-300 truncate">
                     Attached: {attachedContext.title}
@@ -1867,82 +1867,88 @@ export default function ChatAssistantView({
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <div className="min-w-0 text-[#4B5563] dark:text-slate-300 truncate">
-                {gpsStatus === 'active' && gpsNearest ? (
-                  <span>
-                    GPS active ·{' '}
-                    {gpsNearest.distanceMeters > 1500
-                      ? `${(gpsNearest.distanceMeters / 1000).toFixed(1)} km from ${gpsNearest.location.shortName}`
-                      : `Near ${gpsNearest.location.shortName} (${gpsNearest.distanceMeters} m)`}
-                  </span>
-                ) : gpsStatus === 'locating' ? (
-                  <span>Detecting your GPS location...</span>
-                ) : gpsError ? (
-                  <span className="text-red-600 dark:text-red-400">{gpsError}</span>
-                ) : (
-                  <span>Tap GPS to get directions from where you are standing.</span>
-                )}
-              </div>
-              {gpsCoords ? (
-                <button
-                  type="button"
-                  onClick={onClearGps}
-                  className="text-xs font-medium text-[#6B7280] hover:text-[#111827] dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Turn off GPS
-                </button>
-              ) : null}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={gpsCoords ? onRequestGps : onRequestGps}
-                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
-                  gpsCoords
-                    ? 'bg-[#1E605A] text-white border-[#1E605A]'
-                    : 'bg-[#F8F8F6] dark:bg-slate-800 text-[#0F2942] dark:text-slate-200 border-[#0F2942]/12 dark:border-slate-700 hover:bg-[#EFECE6]'
-                }`}
-                aria-label={gpsCoords ? 'Refresh GPS location' : 'Use my GPS location'}
-                title={gpsCoords ? 'Refresh live GPS position' : 'Share live GPS location'}
-              >
-                <LocateFixed className="w-4 h-4 shrink-0" />
-                <span className="hidden sm:inline">{gpsCoords ? 'GPS On' : 'GPS'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowContextPicker((prev) => !prev)}
-                className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                  showContextPicker
-                    ? 'bg-[#0F2942] text-white border-[#0F2942]'
-                    : 'bg-[#F8F8F6] dark:bg-slate-800 text-[#4B5563] dark:text-slate-300 border-[#0F2942]/12 dark:border-slate-700 hover:bg-[#EFECE6]'
-                }`}
-                aria-label="Attach campus landmark or resource"
-                title="Attach campus landmark or guide"
-              >
-                <Paperclip className="w-4 h-4" />
-              </button>
-
+            {/* High-contrast elevated input box */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#0F2942]/30 dark:border-amber-400/45 shadow-md focus-within:border-[#C89B2B] dark:focus-within:border-amber-400 focus-within:ring-4 focus-within:ring-[#C89B2B]/20 transition-all p-1.5 pl-3.5 sm:pl-4 flex items-center gap-2">
               <input
                 ref={composerInputRef}
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask for directions from your location, clearance, hostels, or GPA..."
-                className="flex-1 min-h-[44px] rounded-xl border border-[#0F2942]/15 dark:border-slate-700 bg-[#F8F8F6] dark:bg-slate-800 px-4 py-2.5 text-sm text-[#111827] dark:text-white placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#0F2942]/30"
+                placeholder="Ask ChatOAU anything..."
+                aria-label="Type your message to ChatOAU"
+                className="flex-1 min-w-0 min-h-[46px] bg-transparent text-[16px] sm:text-[15px] font-medium text-[#0F2942] dark:text-white placeholder:text-[#6B7280] dark:placeholder:text-slate-400 placeholder:font-normal focus:outline-none"
               />
 
               <button
                 type="submit"
                 disabled={!input.trim() || isLoading}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-sm font-semibold hover:bg-[#193B5E] disabled:opacity-40 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[46px] px-4 sm:px-5 rounded-xl bg-[#0F2942] dark:bg-[#C89B2B] text-white dark:text-[#0F2942] text-sm font-bold hover:bg-[#193B5E] dark:hover:bg-[#D8AA35] disabled:opacity-55 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
                 aria-label="Send message"
               >
                 <Send className="w-4 h-4" />
-                <span className="hidden sm:inline">Send</span>
+                <span>Send</span>
               </button>
+            </div>
+
+            {/* Compact secondary controls row (GPS + Attach + status) */}
+            <div className="flex items-center justify-between gap-2 text-xs px-0.5">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={gpsCoords ? onRequestGps : onRequestGps}
+                  className={`min-h-[32px] px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors shrink-0 cursor-pointer ${
+                    gpsCoords
+                      ? 'bg-[#1E605A] text-white border-[#1E605A]'
+                      : 'bg-white dark:bg-slate-800 text-[#0F2942] dark:text-slate-200 border-[#0F2942]/15 dark:border-slate-700 hover:bg-[#EFECE6]'
+                  }`}
+                  aria-label={gpsCoords ? 'Refresh GPS location' : 'Use my GPS location'}
+                  title={gpsCoords ? 'Refresh live GPS position' : 'Share live GPS location'}
+                >
+                  <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                  <span>{gpsCoords ? 'GPS On' : 'GPS'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowContextPicker((prev) => !prev)}
+                  className={`min-h-[32px] px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-[11px] font-semibold transition-colors shrink-0 cursor-pointer ${
+                    showContextPicker
+                      ? 'bg-[#0F2942] text-white border-[#0F2942]'
+                      : 'bg-white dark:bg-slate-800 text-[#4B5563] dark:text-slate-300 border-[#0F2942]/15 dark:border-slate-700 hover:bg-[#EFECE6]'
+                  }`}
+                  aria-label="Attach campus landmark or resource"
+                  title="Attach campus landmark or guide"
+                >
+                  <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Attach</span>
+                </button>
+              </div>
+
+              <div className="min-w-0 text-right text-[11px] text-[#4B5563] dark:text-slate-300 truncate">
+                {gpsStatus === 'active' && gpsNearest ? (
+                  <span>
+                    {gpsNearest.distanceMeters > 1500
+                      ? `${(gpsNearest.distanceMeters / 1000).toFixed(1)} km from ${gpsNearest.location.shortName}`
+                      : `Near ${gpsNearest.location.shortName} (${gpsNearest.distanceMeters} m)`}
+                  </span>
+                ) : gpsStatus === 'locating' ? (
+                  <span>Detecting GPS...</span>
+                ) : gpsError ? (
+                  <span className="text-red-600 dark:text-red-400">{gpsError}</span>
+                ) : (
+                  <span>Ask about routes, clearance, hostels, or GPA</span>
+                )}
+              </div>
+
+              {gpsCoords ? (
+                <button
+                  type="button"
+                  onClick={onClearGps}
+                  className="text-[11px] font-semibold text-[#6B7280] hover:text-[#111827] dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Off
+                </button>
+              ) : null}
             </div>
           </div>
         </form>
