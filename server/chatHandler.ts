@@ -470,22 +470,37 @@ async function runLiveOauSearch(
       'Instructions: Start with a direct 1-2 sentence answer comparing dates against today (clearly saying what has ALREADY PASSED vs what is UPCOMING). Organize cleanly with short **Bold Section Headers** and brief single-line bullets (- item). Include clickable official links like [OAU Website](https://oauife.edu.ng) and [OAU ePortal](https://eportal.oauife.edu.ng). Never invent dates not listed above, and never mention internal feeds or snapshots.',
     ].join('\n');
 
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        config: {
-          systemInstruction:
-            'You are ChatOAU, the warm, concise AI campus companion for Obafemi Awolowo University (OAU), Ile-Ife. Format cleanly for mobile. Never use #, ---, or backticks.',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          maxOutputTokens: 650,
-        },
-      }),
-      5500,
-      'Live OAU summary',
-    );
+    let summary = '';
+    const liveModels = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+    for (const model of liveModels) {
+      try {
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: {
+              systemInstruction:
+                'You are ChatOAU, the warm, concise AI campus companion for Obafemi Awolowo University (OAU), Ile-Ife. Format cleanly for mobile. Never use #, ---, or backticks.',
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              maxOutputTokens: 750,
+            },
+          }),
+          10000,
+          `Live OAU summary (${model})`,
+        );
+        summary = (response.text ?? '').trim();
+        if (summary) break;
+      } catch (err) {
+        if (isAuthOrBadRequestError(parseGeminiError(err))) {
+          throw err;
+        }
+        console.warn(
+          `ChatOAU live OAU summary (${model}) failed:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
 
-    const summary = (response.text ?? '').trim();
     if (!summary) {
       return {
         found: false,
@@ -1218,8 +1233,8 @@ function isTransientError(parsed: ParsedGeminiError): boolean {
 
 const GEMINI_MODEL_CANDIDATES = [
   'gemini-3.5-flash-lite',
-  'gemini-4-hydrogen',
   'gemini-helium',
+  'gemini-4-hydrogen',
 ] as const;
 
 type GeminiModelId = (typeof GEMINI_MODEL_CANDIDATES)[number];
@@ -1247,6 +1262,74 @@ function sanitizeGeneratedTitle(raw: string): string | null {
   return cleaned.length > 54 ? `${cleaned.slice(0, 54).trim()}…` : cleaned;
 }
 
+const TITLE_SMALL_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'at', 'by', 'with', 'from', 'vs',
+]);
+
+function toTitleCase(phrase: string): string {
+  return phrase
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, idx) => {
+      const upper = word.toUpperCase();
+      if (['OAU', 'GPA', 'CGPA', 'SUB', 'PG', 'CBT', 'ATM', 'ID', 'PDF', 'HOSTEL', 'ICT', 'JAMB', 'UTME'].includes(upper) && word.length <= 4) {
+        return upper;
+      }
+      const lower = word.toLowerCase();
+      if (idx > 0 && TITLE_SMALL_WORDS.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+function buildSmartFallbackTitle(firstUserText: string, contextNote?: string): string {
+  const raw = firstUserText.replace(/\s+/g, ' ').trim();
+  if (!raw) {
+    if (contextNote) {
+      const cleanCtx = contextNote.split('(')[0].trim();
+      if (cleanCtx) return sanitizeGeneratedTitle(toTitleCase(cleanCtx)) ?? 'Campus Question';
+    }
+    return 'New Chat';
+  }
+
+  const lower = raw.toLowerCase();
+  if (/(when|date).*(resum|school open|back to school)/.test(lower) || /resum.*(oau|date|when)/.test(lower)) {
+    return 'OAU Resumption Dates';
+  }
+  if (/academic calendar|latest.*update|oau update|registrar memo/.test(lower)) {
+    return 'Latest OAU Academic Updates';
+  }
+  if (/medical clearance|health centre.*clearance/.test(lower)) {
+    return 'Fresher Medical Clearance';
+  }
+  if (/gpa|cgpa|5\.0.*grad|grading system/.test(lower)) {
+    return 'OAU 5.0 Grading Guide';
+  }
+  if (/cafeteria|buka|where.*eat|food near/.test(lower)) {
+    return 'Campus Cafeterias & Bukas';
+  }
+  const routeMatch = raw.match(/(?:get|go|walk|route|directions?)(?:\s+from\s+[^?.!]+?)?\s+to\s+([^?.!,]+)/i);
+  if (routeMatch?.[1]) {
+    const dest = routeMatch[1].replace(/\s+(on|at|in)\s+oau.*$/i, '').trim();
+    if (dest) {
+      return sanitizeGeneratedTitle(`Directions to ${toTitleCase(dest)}`) ?? 'Campus Directions';
+    }
+  }
+
+  const stripped = raw
+    .replace(/^(hi|hello|hey|good morning|good afternoon|good evening|please|pls|kindly)[,!.\s]+/i, '')
+    .replace(/^(can you|could you|would you|will you|tell me|show me|help me|i want to know|i need to know|do you know)\s+/i, '')
+    .replace(/^(what are the|what is the|what are|what is|what's|where is the|where is|where can i find|how do i|how can i|how to|when do we|when are we|when is the|when is|give me)\s+/i, '')
+    .replace(/\b(give me step-by-step directions|step-by-step directions|near me on oau campus|on oau campus|in oau|for me|please|right now)\b.*$/i, '')
+    .replace(/[?.!,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const words = (stripped || raw).split(/\s+/).slice(0, 6);
+  const title = toTitleCase(words.join(' '));
+  return sanitizeGeneratedTitle(title) ?? 'Campus Question';
+}
+
 async function generateTopicTitle(
   ai: GoogleGenAI,
   firstUserText: string,
@@ -1256,7 +1339,7 @@ async function generateTopicTitle(
     ? `Context: ${contextNote}\nMessage: ${firstUserText.slice(0, 400)}`
     : firstUserText.slice(0, 400);
 
-  const titleModels = ['gemini-3.5-flash-lite'] as const;
+  const titleModels = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
   for (const model of titleModels) {
     try {
       const result = await withTimeout(
@@ -1274,19 +1357,22 @@ async function generateTopicTitle(
           ],
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-            maxOutputTokens: 32,
+            maxOutputTokens: 64,
           },
         }),
-        2500,
-        'Topic title generation',
+        6000,
+        `Topic title (${model})`,
       );
       const candidate = sanitizeGeneratedTitle(result.text ?? '');
       if (candidate) return candidate;
-    } catch {
-      // Non-critical; fall back silently
+    } catch (err) {
+      if (isAuthOrBadRequestError(parseGeminiError(err))) {
+        break;
+      }
+      // Try next title model silently
     }
   }
-  return null;
+  return buildSmartFallbackTitle(firstUserText, contextNote);
 }
 
 function getFastThinkingLevel(model: GeminiModelId): ThinkingLevel {
@@ -1308,10 +1394,10 @@ async function generateWithRetry(
           config: {
             ...baseParams.config,
             thinkingConfig: { thinkingLevel: getFastThinkingLevel(model) },
-            maxOutputTokens: 750,
+            maxOutputTokens: 900,
           },
         }),
-        7500,
+        15000,
         `Model ${model}`,
       );
       return { response, model };
@@ -1501,14 +1587,15 @@ export async function handleChatRequest(
     if (answerCacheKey) {
       const cached = getCachedAnswer(answerCacheKey);
       if (cached) {
+        const cachedTitle = needsTitle
+          ? cached.suggestedTitle || buildSmartFallbackTitle(messages[0].text, contextNote)
+          : undefined;
         return {
           status: 200,
           body: {
             reply: cached.reply,
             attachments: cached.attachments ?? [],
-            ...(needsTitle && cached.suggestedTitle
-              ? { suggestedTitle: cached.suggestedTitle }
-              : {}),
+            ...(cachedTitle ? { suggestedTitle: cachedTitle } : {}),
             cached: true,
           },
         };
@@ -1527,6 +1614,10 @@ export async function handleChatRequest(
         userLocation,
         partnerListings,
       );
+      if (result.status === 200 && needsTitle) {
+        const firstUser = messages.find((m) => m.role === 'user')?.text ?? '';
+        result.body.suggestedTitle = buildSmartFallbackTitle(firstUser, contextNote);
+      }
       if (answerCacheKey && result.status === 200) {
         setCachedAnswer(answerCacheKey, result.body);
       }
@@ -1586,8 +1677,11 @@ export async function handleChatRequest(
         ? generateTopicTitle(ai, firstUserMsgText, contextNote)
         : Promise.resolve(null);
 
-    const resolveTitleFast = () =>
-      Promise.race([titlePromise, sleep(120).then(() => null)]);
+    const resolveTitleFast = async (): Promise<string | null> => {
+      if (!needsTitle || !firstUserMsgText) return null;
+      const aiTitle = await Promise.race([titlePromise, sleep(1800).then(() => null)]);
+      return aiTitle || buildSmartFallbackTitle(firstUserMsgText, contextNote);
+    };
 
     // Fast 1-hop path for live OAU date/calendar/memo questions (saves 2 extra LLM round-trips)
     if (latestUserMsgText && isDirectLiveOauQuery(latestUserMsgText)) {
@@ -1771,12 +1865,16 @@ export async function handleChatRequest(
       };
     }
 
-    if (parsed.status === 503 || parsed.status === 504) {
+    if (
+      parsed.status === 503 ||
+      parsed.status === 504 ||
+      parsed.message.toLowerCase().includes('timed out')
+    ) {
       return {
-        status: 503,
+        status: 504,
         body: {
           error:
-            'The AI service is temporarily experiencing high demand. Please wait a moment and resend your message.',
+            'ChatOAU took a little longer than usual to answer. Please tap send to try again.',
         },
       };
     }

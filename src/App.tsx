@@ -77,9 +77,51 @@ function createEmptySession(): ChatSession {
 }
 
 function deriveChatTitle(firstMessage: string): string {
-  const clean = firstMessage.replace(/\s+/g, ' ').trim();
-  if (!clean) return 'New Chat';
-  return clean.length > 42 ? `${clean.slice(0, 42)}…` : clean;
+  const raw = firstMessage.replace(/\s+/g, ' ').trim();
+  if (!raw) return 'New Chat';
+  const lower = raw.toLowerCase();
+  if (/(when|date).*(resum|school open|back to school)/.test(lower) || /resum.*(oau|date|when)/.test(lower)) {
+    return 'OAU Resumption Dates';
+  }
+  if (/academic calendar|latest.*update|oau update|registrar memo/.test(lower)) {
+    return 'Latest OAU Academic Updates';
+  }
+  if (/medical clearance|health centre.*clearance/.test(lower)) {
+    return 'Fresher Medical Clearance';
+  }
+  if (/gpa|cgpa|5\.0.*grad|grading system/.test(lower)) {
+    return 'OAU 5.0 Grading Guide';
+  }
+  if (/cafeteria|buka|where.*eat|food near/.test(lower)) {
+    return 'Campus Cafeterias & Bukas';
+  }
+  const routeMatch = raw.match(/(?:get|go|walk|route|directions?)(?:\s+from\s+[^?.!]+?)?\s+to\s+([^?.!,]+)/i);
+  if (routeMatch?.[1]) {
+    const dest = routeMatch[1].replace(/\s+(on|at|in)\s+oau.*$/i, '').trim();
+    if (dest) {
+      return `Directions to ${dest.replace(/\b\w/g, (c) => c.toUpperCase())}`.slice(0, 48);
+    }
+  }
+  const small = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'at', 'by', 'with', 'from']);
+  const stripped = raw
+    .replace(/^(hi|hello|hey|good morning|good afternoon|good evening|please|pls|kindly)[,!.\s]+/i, '')
+    .replace(/^(can you|could you|would you|tell me|show me|help me|i want to know|i need to know)\s+/i, '')
+    .replace(/^(what are the|what is the|what are|what is|what's|where is the|where is|how do i|how can i|how to|when do we|when are we|when is the|when is|give me)\s+/i, '')
+    .replace(/\b(give me step-by-step directions|step-by-step directions|near me on oau campus|on oau campus|for me|please)\b.*$/i, '')
+    .replace(/[?.!,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const words = (stripped || raw).split(/\s+/).slice(0, 6);
+  const title = words
+    .map((w, i) => {
+      const upper = w.toUpperCase();
+      if (['OAU', 'GPA', 'CGPA', 'SUB', 'PG', 'CBT', 'ATM', 'ID', 'ICT'].includes(upper)) return upper;
+      const lw = w.toLowerCase();
+      if (i > 0 && small.has(lw)) return lw;
+      return lw.charAt(0).toUpperCase() + lw.slice(1);
+    })
+    .join(' ');
+  return title.length > 48 ? `${title.slice(0, 48).trim()}…` : title;
 }
 
 const NAV_ITEMS: Array<{ id: AppSection; path: string; label: string; mobileLabel: string }> = [
