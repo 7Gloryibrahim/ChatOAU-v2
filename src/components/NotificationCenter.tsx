@@ -484,14 +484,14 @@ export default function NotificationCenter({
             isAdminDevice: isAdmin,
           });
           setIsPushSubscribed(true);
-          setFeedback('Phone Push is ON! This device can receive alerts even when ChatOAU is closed.');
+          setFeedback('Notifications turned on.');
         } catch {
-          setFeedback('Open-app alerts are ON. Closed-app push could not register on this browser yet.');
+          setFeedback('Notifications turned on for open tabs.');
         } finally {
           setPushBusy(false);
         }
       } else {
-        setFeedback('Alerts turned on! Reminders pop up live while ChatOAU is open.');
+        setFeedback('Notifications turned on.');
         void showBrowserNotification({
           title: 'ChatOAU alerts are on',
           body: `We will remind you ${leadMins} min before classes and flag urgent updates.`,
@@ -512,7 +512,7 @@ export default function NotificationCenter({
         if (sub) {
           const res = await sendTestWebPush(sub);
           if (res.ok) {
-            setFeedback('Phone push test sent! It should pop up even if you lock or leave the app.');
+            setFeedback('Test notification sent.');
             return;
           }
           if (res.expired) {
@@ -626,14 +626,10 @@ export default function NotificationCenter({
                   ) : (
                     <BellOff className="w-3.5 h-3.5 text-[#6B7280]" />
                   )}
-                  {isPushSubscribed ? 'Phone Push: On' : `Browser Alerts: ${alertsEnabled ? 'On' : permission === 'denied' ? 'Blocked' : 'Off'}`}
+                  {alertsEnabled ? 'Alerts: On' : permission === 'denied' ? 'Alerts: Blocked' : 'Alerts: Off'}
                 </p>
                 <p className="text-[11px] text-[#6B7280] dark:text-slate-400">
-                  {isPushSubscribed
-                    ? 'Active even when ChatOAU is closed.'
-                    : pushReady
-                      ? 'Turn on to receive alerts even when ChatOAU is closed.'
-                      : 'Pops up reminders while ChatOAU is open.'}
+                  {alertsEnabled ? 'Enabled on this device.' : 'Get reminders and campus updates.'}
                 </p>
               </div>
               <button
@@ -737,16 +733,6 @@ export default function NotificationCenter({
                 );
               })
             )}
-          </div>
-
-          <div className="px-4 py-2 border-t border-[#0F2942]/8 dark:border-slate-800 bg-[#F8F8F6] dark:bg-slate-950/60">
-            <p className="text-[10px] text-[#6B7280] dark:text-slate-400 leading-snug">
-              {isPushSubscribed
-                ? 'Closed-app phone push is enabled for announcements & tests; automatic class timers still run while ChatOAU is open.'
-                : pushReady
-                  ? 'Turn On above to register this device for closed-app phone push notifications.'
-                  : 'Reminders run live while ChatOAU is open. Add VAPID keys in hosting settings to enable closed-app phone push.'}
-            </p>
           </div>
         </div>
       )}
