@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -13,6 +14,7 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, stripUndefinedDeep } from '../firebase';
+import { isValidBirthday } from '../utils/greetings';
 import type { ChatAttachment, ChatMessage, ChatSession, UserProfile } from '../types';
 
 function toIsoString(val: unknown): string {
@@ -48,9 +50,29 @@ export async function fetchUserProfile(uid: string): Promise<UserProfile | null>
       nickname: typeof data.nickname === 'string' && data.nickname.trim() ? data.nickname.trim() : undefined,
       username: String(data.username ?? ''),
       preferredCallName: String(data.preferredCallName ?? data.nickname ?? data.firstName ?? ''),
+      birthday: isValidBirthday(typeof data.birthday === 'string' ? data.birthday : undefined)
+        ? data.birthday
+        : undefined,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function updateUserBirthday(
+  uid: string,
+  birthday: string | null,
+): Promise<string | undefined> {
+  const path = `users/${uid}`;
+  const clean = birthday && isValidBirthday(birthday) ? birthday : null;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      birthday: clean ?? deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+    return clean ?? undefined;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

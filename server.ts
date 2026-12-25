@@ -20,14 +20,23 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '1mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), payment=(), geolocation=(self)');
+    next();
+  });
+  app.use(express.json({ limit: '100kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'ChatOAU' });
   });
 
   app.post('/api/chat', async (req, res) => {
-    const result = await handleChatRequest((req.body ?? {}) as ChatRequestBody);
+    const clientKey = req.ip || 'local';
+    const result = await handleChatRequest((req.body ?? {}) as ChatRequestBody, clientKey);
     res.status(result.status).json(result.body);
   });
 
@@ -43,7 +52,12 @@ async function startServer() {
 
   app.post('/api/pay', async (req, res) => {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
-    const result = await handleInitializePayment((req.body ?? {}) as InitializePaymentInput, origin);
+    const clientKey = req.ip || 'local';
+    const result = await handleInitializePayment(
+      (req.body ?? {}) as InitializePaymentInput,
+      origin,
+      clientKey,
+    );
     res.status(result.status).json(result.body);
   });
 

@@ -30,6 +30,7 @@ import {
   OperationType,
 } from '../firebase';
 import type { UserProfile } from '../types';
+import FestiveGreetingBanner from './FestiveGreetingBanner';
 
 export interface PendingProfileDraft {
   firstName: string;
@@ -604,6 +605,7 @@ export default function AuthGateView({
         </button>
       )}
       <div className="w-full max-w-md mx-auto space-y-5">
+        <FestiveGreetingBanner compact displayName="" />
         <div className="text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-[#0F2942] text-[#C89B2B] flex items-center justify-center mx-auto font-display font-bold text-lg shadow-xs">
             OAU

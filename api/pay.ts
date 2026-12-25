@@ -20,6 +20,7 @@ interface VercelResponseLike {
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
 
   if (req.method === 'OPTIONS') {
     res.status(204).json({});
@@ -53,7 +54,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
     const originHeader = req.headers?.origin;
     const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
-    const result = await handleInitializePayment(parsedBody, origin);
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const rawIp = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const clientKey = rawIp?.split(',')[0]?.trim() || 'vercel';
+    const result = await handleInitializePayment(parsedBody, origin, clientKey);
     res.status(result.status).json(result.body);
     return;
   }

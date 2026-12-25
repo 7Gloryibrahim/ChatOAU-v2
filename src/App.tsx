@@ -45,6 +45,7 @@ import {
   persistChatMessage,
   setChatArchivedState,
   subscribeToUserChats,
+  updateUserBirthday,
 } from './services/chatStorage';
 import {
   isPartnerListingExpired,
@@ -116,6 +117,8 @@ export default function App() {
   const [loadingMessagesChatId, setLoadingMessagesChatId] = useState<string | null>(null);
   const cloudChatIdsRef = useRef<Set<string>>(new Set());
   const fetchedChatIdsRef = useRef<Set<string>>(new Set());
+  const hasInitializedLandingChatRef = useRef(false);
+  const landingDraftRef = useRef<ChatSession | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -175,6 +178,8 @@ export default function App() {
         setActiveSessionId('');
         cloudChatIdsRef.current = new Set();
         fetchedChatIdsRef.current = new Set();
+        hasInitializedLandingChatRef.current = false;
+        landingDraftRef.current = null;
         setAuthReady(true);
         return;
       }
@@ -201,6 +206,16 @@ export default function App() {
     const unsubscribe = subscribeToUserChats(uid, (cloudChats) => {
       cloudChatIdsRef.current = new Set(cloudChats.map((c) => c.id));
 
+      const shouldOpenFreshWelcome = !hasInitializedLandingChatRef.current;
+      let freshDraftId: string | null = null;
+      if (shouldOpenFreshWelcome) {
+        hasInitializedLandingChatRef.current = true;
+        if (!landingDraftRef.current) {
+          landingDraftRef.current = createEmptySession();
+        }
+        freshDraftId = landingDraftRef.current.id;
+      }
+
       setSessions((prev) => {
         const prevById = new Map<string, ChatSession>(prev.map((s) => [s.id, s]));
 
@@ -221,12 +236,26 @@ export default function App() {
           (s) => !cloudChatIdsRef.current.has(s.id) && s.messages.length === 0,
         );
 
+        if (
+          shouldOpenFreshWelcome &&
+          landingDraftRef.current &&
+          !localDrafts.some((s) => s.id === landingDraftRef.current?.id) &&
+          !mergedCloud.some((s) => s.id === landingDraftRef.current?.id)
+        ) {
+          localDrafts.unshift(landingDraftRef.current);
+        }
+
         const combined = [...localDrafts, ...mergedCloud];
         if (!combined.some((s) => !s.archived)) {
-          return [createEmptySession(), ...combined];
+          const fallbackDraft = createEmptySession();
+          return [fallbackDraft, ...combined];
         }
         return combined;
       });
+
+      if (freshDraftId) {
+        setActiveSessionId(freshDraftId);
+      }
     });
 
     return unsubscribe;
@@ -260,6 +289,7 @@ export default function App() {
             latitude: item.presenceType === 'online' ? undefined : item.latitude,
             longitude: item.presenceType === 'online' ? undefined : item.longitude,
             googlePlaceId: item.presenceType === 'online' ? undefined : item.googlePlaceId,
+            coverImage: item.coverImage,
           })),
       );
     } catch {
@@ -418,7 +448,7 @@ export default function App() {
           contextNote,
           userLocation: gps.coords,
           userName: userProfile.preferredCallName || userProfile.firstName,
-          partnerListings: activePartners,
+          partnerListings: activePartners.map(({ coverImage: _coverImage, ...rest }) => rest),
           needsTitle: isFirstMessage,
         }),
       });
@@ -599,7 +629,7 @@ export default function App() {
           messages: nextMessages.map((m) => ({ role: m.role, text: m.text })),
           userLocation: gps.coords,
           userName: userProfile.preferredCallName || userProfile.firstName,
-          partnerListings: activePartners,
+          partnerListings: activePartners.map(({ coverImage: _coverImage, ...rest }) => rest),
           needsTitle: targetIndex === 0,
         }),
       });
@@ -777,6 +807,15 @@ export default function App() {
       void deleteChatThreadAndMessages(userProfile.uid, id);
     }
   };
+
+  const handleUpdateBirthday = useCallback(
+    async (mmdd: string | null) => {
+      if (!userProfile) return;
+      const saved = await updateUserBirthday(userProfile.uid, mmdd);
+      setUserProfile((prev) => (prev ? { ...prev, birthday: saved } : prev));
+    },
+    [userProfile],
+  );
 
   const handleOpenMapRoute = (req: MapNavigationRequest) => {
     setMapRouteRequest(req);
@@ -1077,6 +1116,8 @@ export default function App() {
                 onRequestGps={gps.requestLocation}
                 onClearGps={gps.clearLocation}
                 onOpenSupport={handleOpenSupport}
+                activePartners={activePartners}
+                onUpdateBirthday={handleUpdateBirthday}
                 themeMode={themeMode}
                 onSetThemeMode={setThemeMode}
               />
@@ -1115,7 +1156,7 @@ export default function App() {
                 onAskChat={handleAskChatFromSection}
                 onOpenMapRoute={handleOpenMapRoute}
                 onOpenSupport={handleOpenSupport}
-                onPartnerListingsChanged={() => void refreshActivePartners()}
+                onPartnerListingsChanged={refreshActivePartners}
               />
             }
           />

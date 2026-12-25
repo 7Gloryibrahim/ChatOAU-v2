@@ -26,6 +26,7 @@ import {
   Phone,
   Plus,
   Send,
+  Share2,
   Star,
   Store,
   Sun,
@@ -49,11 +50,14 @@ import type {
   ChatMessage,
   ChatSession,
   MapNavigationRequest,
+  SponsoredPartnerSummary,
   UserProfile,
 } from '../types';
 import type { GpsStatus, UserCoordinates } from '../hooks/useUserLocation';
 import type { ThemeMode } from '../hooks/useTheme';
 import { PWAInstallButton } from './PWAInstallControls';
+import CampusSponsorSlot from './CampusSponsorSlot';
+import FestiveGreetingBanner from './FestiveGreetingBanner';
 
 function getWorkingPhrase(elapsedSeconds: number): string {
   if (elapsedSeconds < 3) return 'Thinking…';
@@ -100,6 +104,85 @@ function WorkingStatusIndicator() {
   );
 }
 
+function getPublicShareUrl(): string {
+  const configured = (import.meta.env.VITE_PUBLIC_URL as string | undefined)?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall back to current origin
+    }
+  }
+  return window.location.origin;
+}
+
+function getLiveCampusPulse(): {
+  dateLabel: string;
+  phaseLabel: string;
+  note: string;
+} {
+  const now = new Date();
+  const dateLabel = new Intl.DateTimeFormat('en-NG', {
+    timeZone: 'Africa/Lagos',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  }).format(now);
+
+  const lagosIso = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Lagos',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+
+  const todayMs = Date.parse(`${lagosIso}T00:00:00Z`);
+  const janReturnMs = Date.parse('2027-01-04T00:00:00Z');
+  const rainBreakMs = Date.parse('2027-04-05T00:00:00Z');
+  const rainResumeMs = Date.parse('2027-04-17T00:00:00Z');
+
+  if (lagosIso < '2026-12-22') {
+    const days = Math.max(1, Math.ceil((Date.parse('2026-12-22T00:00:00Z') - todayMs) / 86400000));
+    return {
+      dateLabel,
+      phaseLabel: 'Harmattan Session',
+      note: `${days}d to Dec 22 break`,
+    };
+  }
+  if (lagosIso < '2027-01-04') {
+    const days = Math.max(1, Math.ceil((janReturnMs - todayMs) / 86400000));
+    return {
+      dateLabel,
+      phaseLabel: 'End-of-Year Break',
+      note: `${days}d to Jan 4 return window`,
+    };
+  }
+  if (lagosIso < '2027-04-05') {
+    const days = Math.max(1, Math.ceil((rainBreakMs - todayMs) / 86400000));
+    return {
+      dateLabel,
+      phaseLabel: 'Harmattan Semester',
+      note: `${days}d to Apr 5 break`,
+    };
+  }
+  if (lagosIso < '2027-04-17') {
+    const days = Math.max(1, Math.ceil((rainResumeMs - todayMs) / 86400000));
+    return {
+      dateLabel,
+      phaseLabel: 'Inter-Semester Break',
+      note: `${days}d to Rain resumption`,
+    };
+  }
+  return {
+    dateLabel,
+    phaseLabel: '2026/2027 Session',
+    note: 'Live OAU campus guide',
+  };
+}
+
 interface ChatAssistantViewProps {
   messages: ChatMessage[];
   sessions: ChatSession[];
@@ -127,11 +210,18 @@ interface ChatAssistantViewProps {
   onRequestGps: () => void;
   onClearGps: () => void;
   onOpenSupport: (tierId?: string) => void;
+  activePartners?: SponsoredPartnerSummary[];
+  onUpdateBirthday?: (mmdd: string | null) => Promise<void>;
   themeMode: ThemeMode;
   onSetThemeMode: (mode: ThemeMode) => void;
 }
 
 const QUICK_PROMPTS = [
+  {
+    title: 'Latest OAU updates',
+    subtitle: 'Break & resumption dates',
+    prompt: 'When are we resuming in OAU? Give me the latest verified academic calendar update.',
+  },
   {
     title: 'Cafeterias near me',
     subtitle: 'New Buka, SUB & food spots',
@@ -810,17 +900,26 @@ function AttachmentCard({
                           </a>
                         </>
                       )}
-                      {partner.websiteUrl && /^https?:\/\//i.test(partner.websiteUrl) && (
-                        <a
-                          href={partner.websiteUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-h-[34px] px-2.5 rounded-lg border border-[#0F2942]/15 dark:border-slate-700 text-[11px] font-semibold text-[#0F2942] dark:text-slate-100 inline-flex items-center gap-1"
-                        >
-                          <Globe className="w-3 h-3" />
-                          Website
-                        </a>
-                      )}
+                      {(() => {
+                        if (!partner.websiteUrl) return null;
+                        try {
+                          const parsed = new URL(partner.websiteUrl);
+                          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+                          return (
+                            <a
+                              href={parsed.toString()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[34px] px-2.5 rounded-lg border border-[#0F2942]/15 dark:border-slate-700 text-[11px] font-semibold text-[#0F2942] dark:text-slate-100 inline-flex items-center gap-1"
+                            >
+                              <Globe className="w-3 h-3" />
+                              Website
+                            </a>
+                          );
+                        } catch {
+                          return null;
+                        }
+                      })()}
                       {hasMapPin && (
                         <button
                           type="button"
@@ -918,6 +1017,8 @@ export default function ChatAssistantView({
   onRequestGps,
   onClearGps,
   onOpenSupport,
+  activePartners = [],
+  onUpdateBirthday,
   themeMode,
   onSetThemeMode,
 }: ChatAssistantViewProps) {
@@ -929,6 +1030,7 @@ export default function ChatAssistantView({
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [shareAppCopied, setShareAppCopied] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
   const latestMsgRef = useRef<HTMLDivElement | null>(null);
@@ -1370,26 +1472,80 @@ export default function ChatAssistantView({
               Loading conversation history...
             </div>
           ) : messages.length === 0 ? (
-            <div className="max-w-2xl mx-auto w-full min-h-full flex flex-col justify-between gap-6 py-4 sm:py-6">
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-[#0F2942] text-[#C89B2B] flex items-center justify-center font-display font-bold text-lg shrink-0 lg:hidden">
-                  OAU
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-[#6B7280] dark:text-slate-400">
-                    Obafemi Awolowo University · Ile-Ife
-                  </p>
-                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F2942] dark:text-white tracking-tight mt-1 text-balance">
-                    Hello {displayName}, ask anything about Great Ife campus, courses, or navigation.
-                  </h1>
+            <div className="max-w-2xl mx-auto w-full min-h-full flex flex-col justify-between gap-5 py-3 sm:py-5">
+              <div className="space-y-4">
+                <FestiveGreetingBanner
+                  displayName={displayName}
+                  birthday={userProfile.birthday}
+                  onSaveBirthday={onUpdateBirthday}
+                />
+
+                <div className="flex items-start gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-[#0F2942] text-[#C89B2B] flex items-center justify-center font-display font-bold text-lg shrink-0 lg:hidden">
+                    OAU
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-[#6B7280] dark:text-slate-400">
+                      Obafemi Awolowo University · Ile-Ife
+                    </p>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0F2942] dark:text-white tracking-tight mt-1 text-balance">
+                      Hello {displayName}, ask anything about Great Ife campus, courses, or navigation.
+                    </h1>
                   <p className="text-sm sm:text-base text-[#4B5563] dark:text-slate-300 mt-2.5 leading-relaxed">
                     Get step-by-step walking directions between hostels and lecture halls, check fresher clearance requirements, explore faculties, or clarify OAU&apos;s 5.0 grading system.
                   </p>
-                  <div className="mt-3 lg:hidden">
-                    <PWAInstallButton compact />
+                  <div className="mt-3.5 rounded-2xl border border-[#0F2942]/10 dark:border-slate-800 bg-[#F8F8F6] dark:bg-slate-800/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                    {(() => {
+                      const pulse = getLiveCampusPulse();
+                      return (
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#0F2942] dark:text-white flex items-center gap-1.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#008751] shrink-0" />
+                            <span>{pulse.phaseLabel}</span>
+                            <span className="font-normal text-[#6B7280] dark:text-slate-400">
+                              · {pulse.dateLabel}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5">
+                            {pulse.note} · Ile-Ife live campus info
+                          </p>
+                        </div>
+                      );
+                    })()}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const shareUrl = getPublicShareUrl();
+                          const text = `Check out ChatOAU — a free smart campus guide for OAU Ile-Ife students (directions, 5.0 GPA, updates & campus spots): ${shareUrl}`;
+                          if (navigator.share) {
+                            void navigator.share({ title: 'ChatOAU', text, url: shareUrl }).catch(() => {});
+                          } else if (navigator.clipboard) {
+                            void navigator.clipboard.writeText(text).then(() => {
+                              setShareAppCopied(true);
+                              window.setTimeout(() => setShareAppCopied(false), 2200);
+                            }).catch(() => {});
+                          }
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-[#008751] text-white text-xs font-semibold hover:bg-[#007043] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {shareAppCopied ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                        {shareAppCopied ? 'Link copied' : 'Share'}
+                      </button>
+                      <div className="lg:hidden">
+                        <PWAInstallButton compact />
+                      </div>
+                    </div>
                   </div>
                 </div>
+                </div>
               </div>
+
+              <CampusSponsorSlot
+                partners={activePartners}
+                onOpenSupport={onOpenSupport}
+                onOpenMapRoute={onOpenMapRoute}
+              />
 
               {/* ChatGPT-style horizontal scrollable suggestion strip */}
               <div className="pt-2">
@@ -1546,9 +1702,57 @@ export default function ChatAssistantView({
                             <Copy className="w-3.5 h-3.5 text-[#0F2942] dark:text-amber-400" />
                             Copy
                           </button>
+                          {msg.role === 'model' && !msg.error && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setActionMenuMsgId(null);
+                                const shareText = `${msg.text.slice(0, 800)}\n\n— Found on ChatOAU: ${getPublicShareUrl()}`;
+                                if (navigator.share) {
+                                  void navigator.share({ title: 'ChatOAU Answer', text: shareText }).catch(() => {});
+                                } else if (navigator.clipboard) {
+                                  void navigator.clipboard.writeText(shareText).then(() => {
+                                    setCopiedMsgId(msg.id);
+                                    window.setTimeout(() => {
+                                      setCopiedMsgId((curr) => (curr === msg.id ? null : curr));
+                                    }, 1800);
+                                  }).catch(() => {});
+                                }
+                              }}
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold text-[#008751] dark:text-emerald-400 hover:bg-[#F8F8F6] dark:hover:bg-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                              Share
+                            </button>
+                          )}
                         </div>
                       </>
                     )}
+
+                    {idx === messages.length - 1 &&
+                      msg.role === 'model' &&
+                      !msg.error &&
+                      !isLoading && (
+                        <div className="mt-1.5 pl-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#6B7280] dark:text-slate-400">
+                          <span>Helpful?</span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSupport('support-500')}
+                            className="font-medium text-[#008751] dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            Support hosting
+                          </button>
+                          <span aria-hidden="true">·</span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenSupport('partner')}
+                            className="font-medium text-[#0F2942] dark:text-amber-300 hover:underline cursor-pointer"
+                          >
+                            Promote a business
+                          </button>
+                        </div>
+                      )}
                   </div>
                 );
               })}

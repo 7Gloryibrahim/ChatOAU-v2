@@ -58,11 +58,13 @@ function getWhatsappContact(): string | null {
 }
 
 function resolveSafeCallbackUrl(requestOrigin?: string): string | undefined {
-  const candidate = process.env.APP_URL?.trim() || requestOrigin?.trim();
+  const configured = process.env.APP_URL?.trim();
+  const candidate = configured || requestOrigin?.trim();
   if (!candidate) return undefined;
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) {
       return undefined;
     }
     return `${parsed.origin}/?payment=verify`;
@@ -110,10 +112,39 @@ export interface InitializePaymentInput {
   note?: string;
 }
 
+const PAY_RATE_WINDOW_MS = 60_000;
+const PAY_RATE_MAX = 10;
+const payRateBuckets = new Map<string, number[]>();
+
+function isPayRateLimited(clientKey: string): boolean {
+  const key = clientKey.slice(0, 80) || 'default';
+  const now = Date.now();
+  const prev = payRateBuckets.get(key) ?? [];
+  const recent = prev.filter((ts) => now - ts < PAY_RATE_WINDOW_MS);
+  if (recent.length >= PAY_RATE_MAX) {
+    payRateBuckets.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  if (payRateBuckets.size > 500) {
+    const firstKey = payRateBuckets.keys().next().value;
+    if (firstKey !== undefined) payRateBuckets.delete(firstKey);
+  }
+  payRateBuckets.set(key, recent);
+  return false;
+}
+
 export async function handleInitializePayment(
   input: InitializePaymentInput,
   requestOrigin?: string,
+  clientKey = 'default',
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (isPayRateLimited(clientKey)) {
+    return {
+      status: 429,
+      body: { error: 'Too many checkout attempts. Please wait a minute and try again.' },
+    };
+  }
   const secretKey = process.env.PAYSTACK_SECRET_KEY?.trim();
   if (!secretKey) {
     return {

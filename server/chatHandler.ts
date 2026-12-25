@@ -326,15 +326,25 @@ interface LiveNewsItem {
   url: string;
 }
 
+const NEWS_CACHE_TTL_MS = 5 * 60 * 1000;
+const liveNewsCache = new Map<string, { items: LiveNewsItem[]; expiresAt: number }>();
+
 async function fetchLiveOauNewsItems(query: string): Promise<LiveNewsItem[]> {
+  const normalizedKey = query.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 80);
+  const now = Date.now();
+  const cached = liveNewsCache.get(normalizedKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.items;
+  }
+
   try {
     const searchQuery = `${query} Obafemi Awolowo University OAU`;
     const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}&hl=en-NG&gl=NG&ceid=NG:en`;
     const response = await fetch(rssUrl, {
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(1800),
       headers: { 'User-Agent': 'ChatOAU/1.0' },
     });
-    if (!response.ok) return [];
+    if (!response.ok) return cached?.items ?? [];
     const xml = await response.text();
     const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 8);
     const items: LiveNewsItem[] = [];
@@ -356,9 +366,14 @@ async function fetchLiveOauNewsItems(query: string): Promise<LiveNewsItem[]> {
         });
       }
     }
+    if (liveNewsCache.size > 40) {
+      const firstKey = liveNewsCache.keys().next().value;
+      if (firstKey !== undefined) liveNewsCache.delete(firstKey);
+    }
+    liveNewsCache.set(normalizedKey, { items, expiresAt: now + NEWS_CACHE_TTL_MS });
     return items;
   } catch {
-    return [];
+    return cached?.items ?? [];
   }
 }
 
@@ -463,9 +478,10 @@ async function runLiveOauSearch(
           systemInstruction:
             'You are ChatOAU, the warm, concise AI campus companion for Obafemi Awolowo University (OAU), Ile-Ife. Format cleanly for mobile. Never use #, ---, or backticks.',
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          maxOutputTokens: 650,
         },
       }),
-      7000,
+      5500,
       'Live OAU summary',
     );
 
@@ -484,6 +500,9 @@ async function runLiveOauSearch(
       sources,
     };
   } catch (error) {
+    if (isAuthOrBadRequestError(parseGeminiError(error))) {
+      throw error;
+    }
     console.warn('ChatOAU live OAU search failed:', error instanceof Error ? error.message : error);
     return {
       found: false,
@@ -928,6 +947,26 @@ function getOpenAiCompatibleConfig(): {
     } else {
       baseUrl = 'https://api.openai.com/v1';
     }
+  } else {
+    try {
+      const parsed = new URL(baseUrl);
+      const host = parsed.hostname.toLowerCase();
+      const isPrivateHost =
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '169.254.169.254' ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        host.endsWith('.local');
+      if (parsed.protocol !== 'https:' || isPrivateHost) {
+        return null;
+      }
+      baseUrl = parsed.toString().replace(/\/+$/, '');
+    } catch {
+      return null;
+    }
   }
 
   let model = process.env.AI_MODEL?.trim();
@@ -1261,58 +1300,140 @@ async function generateWithRetry(
 ) {
   let lastError: unknown;
   for (const model of preferredModels) {
-    const attemptsForModel = model === preferredModels[0] ? 2 : 1;
-    for (let attempt = 1; attempt <= attemptsForModel; attempt += 1) {
-      try {
-        const response = await withTimeout(
-          ai.models.generateContent({
-            ...baseParams,
-            model,
-            config: {
-              ...baseParams.config,
-              thinkingConfig: { thinkingLevel: getFastThinkingLevel(model) },
-            },
-          }),
-          10000,
-          `Model ${model}`,
-        );
-        return { response, model };
-      } catch (error) {
-        lastError = error;
-        const parsed = parseGeminiError(error);
-        const isTimeout = parsed.message.toLowerCase().includes('timed out');
-        if (isAuthOrBadRequestError(parsed)) {
-          throw error;
-        }
-        const canFallback =
-          isTimeout ||
-          isTransientError(parsed) ||
-          parsed.status === 404 ||
-          parsed.apiStatus === 'NOT_FOUND';
-        if (!canFallback) {
-          throw error;
-        }
-        if (!isTimeout && isTransientError(parsed) && attempt < attemptsForModel) {
-          await sleep(250 * attempt);
-          continue;
-        }
-        console.warn(
-          `ChatOAU model ${model} returned ${isTimeout ? 'TIMEOUT' : parsed.status} (${parsed.reason || parsed.apiStatus || 'transient'}); trying fallback.`,
-        );
-        break;
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          ...baseParams,
+          model,
+          config: {
+            ...baseParams.config,
+            thinkingConfig: { thinkingLevel: getFastThinkingLevel(model) },
+            maxOutputTokens: 750,
+          },
+        }),
+        7500,
+        `Model ${model}`,
+      );
+      return { response, model };
+    } catch (error) {
+      lastError = error;
+      const parsed = parseGeminiError(error);
+      const isTimeout = parsed.message.toLowerCase().includes('timed out');
+      if (isAuthOrBadRequestError(parsed)) {
+        throw error;
       }
+      const canFallback =
+        isTimeout ||
+        isTransientError(parsed) ||
+        parsed.status === 404 ||
+        parsed.apiStatus === 'NOT_FOUND';
+      if (!canFallback) {
+        throw error;
+      }
+      console.warn(
+        `ChatOAU model ${model} returned ${isTimeout ? 'TIMEOUT' : parsed.status} (${parsed.reason || parsed.apiStatus || 'transient'}); trying fallback.`,
+      );
     }
   }
   throw lastError;
 }
 
+const CHAT_RATE_WINDOW_MS = 60_000;
+const CHAT_RATE_MAX = 20;
+const chatRateBuckets = new Map<string, number[]>();
+
+function isChatRateLimited(clientKey: string): boolean {
+  const key = clientKey.slice(0, 80) || 'default';
+  const now = Date.now();
+  const prev = chatRateBuckets.get(key) ?? [];
+  const recent = prev.filter((ts) => now - ts < CHAT_RATE_WINDOW_MS);
+  if (recent.length >= CHAT_RATE_MAX) {
+    chatRateBuckets.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  if (chatRateBuckets.size > 500) {
+    const firstKey = chatRateBuckets.keys().next().value;
+    if (firstKey !== undefined) chatRateBuckets.delete(firstKey);
+  }
+  chatRateBuckets.set(key, recent);
+  return false;
+}
+
+const ANSWER_CACHE_TTL_MS = 10 * 60 * 1000;
+const ANSWER_CACHE_MAX_ENTRIES = 100;
+interface CachedChatResult {
+  expiresAt: number;
+  reply: string;
+  attachments?: ChatAttachment[];
+  suggestedTitle?: string;
+}
+const answerCache = new Map<string, CachedChatResult>();
+
+function buildAnswerCacheKey(
+  question: string,
+  todayLabel: string,
+  partnerListings: SponsoredPartnerPayload[],
+): string | null {
+  const normalized = question
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (normalized.length < 4 || normalized.length > 220) return null;
+  const partnerFingerprint = partnerListings
+    .map((p) => p.id)
+    .sort()
+    .join(',');
+  return `${todayLabel}|${normalized}|${partnerFingerprint}`;
+}
+
+function getCachedAnswer(key: string): CachedChatResult | null {
+  const hit = answerCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    answerCache.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+function setCachedAnswer(
+  key: string,
+  body: Record<string, unknown>,
+): void {
+  const reply = typeof body.reply === 'string' ? body.reply.trim() : '';
+  if (!reply) return;
+  if (answerCache.size >= ANSWER_CACHE_MAX_ENTRIES) {
+    const oldestKey = answerCache.keys().next().value;
+    if (oldestKey !== undefined) answerCache.delete(oldestKey);
+  }
+  answerCache.set(key, {
+    expiresAt: Date.now() + ANSWER_CACHE_TTL_MS,
+    reply,
+    attachments: Array.isArray(body.attachments)
+      ? (body.attachments as ChatAttachment[])
+      : undefined,
+    suggestedTitle:
+      typeof body.suggestedTitle === 'string' ? body.suggestedTitle : undefined,
+  });
+}
+
 export async function handleChatRequest(
   body: ChatRequestBody,
+  clientKey = 'default',
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   try {
+    if (isChatRateLimited(clientKey)) {
+      return {
+        status: 429,
+        body: { error: 'Too many messages sent too quickly. Please wait a moment and try again.' },
+      };
+    }
+
     const {
-      messages,
-      contextNote,
+      messages: rawMessages,
+      contextNote: rawContextNote,
       userLocation,
       userName,
       partnerListings: rawPartners,
@@ -1320,9 +1441,33 @@ export async function handleChatRequest(
     } = body;
     const partnerListings = sanitizePartnerListings(rawPartners);
 
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+    if (!rawMessages || !Array.isArray(rawMessages) || rawMessages.length === 0) {
       return { status: 400, body: { error: 'Messages array is required.' } };
     }
+
+    const messages = rawMessages
+      .filter(
+        (m): m is { role: 'user' | 'model'; text: string } =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          (m.role === 'user' || m.role === 'model') &&
+          typeof m.text === 'string' &&
+          m.text.trim().length > 0,
+      )
+      .slice(-14)
+      .map((m) => ({
+        role: m.role,
+        text: m.text.trim().slice(0, 4000),
+      }));
+
+    if (messages.length === 0) {
+      return { status: 400, body: { error: 'Please enter a valid message.' } };
+    }
+
+    const contextNote =
+      typeof rawContextNote === 'string' && rawContextNote.trim()
+        ? rawContextNote.replace(/[\r\n]+/g, ' ').trim().slice(0, 500)
+        : undefined;
 
     const todayLabel = getTodayInLagos();
     const todayBanner = `[Today in Ile-Ife, Nigeria: ${todayLabel}. Use this date silently to tell what has already passed vs what is upcoming when checking OAU calendars, resumption dates, breaks, exams, or deadlines.]`;
@@ -1344,9 +1489,35 @@ export async function handleChatRequest(
       gpsBanner = `[Silent background GPS for routing tool only — DO NOT mention coordinates, lat/lng, or distance from Main Gate unless the user asks for directions or nearby places: lat=${userLocation.lat.toFixed(5)}, lng=${userLocation.lng.toFixed(5)}, nearest=${nearest.location.shortName} (${nearest.distanceMeters} m, ${nearest.distanceMeters > 1500 ? 'off-campus' : 'on-campus'})]`;
     }
 
+    const isCacheableQuery =
+      messages.length === 1 &&
+      messages[0].role === 'user' &&
+      !contextNote &&
+      !(userLocation && Number.isFinite(userLocation.lat) && Number.isFinite(userLocation.lng));
+    const answerCacheKey = isCacheableQuery
+      ? buildAnswerCacheKey(messages[0].text, todayLabel, partnerListings)
+      : null;
+
+    if (answerCacheKey) {
+      const cached = getCachedAnswer(answerCacheKey);
+      if (cached) {
+        return {
+          status: 200,
+          body: {
+            reply: cached.reply,
+            attachments: cached.attachments ?? [],
+            ...(needsTitle && cached.suggestedTitle
+              ? { suggestedTitle: cached.suggestedTitle }
+              : {}),
+            cached: true,
+          },
+        };
+      }
+    }
+
     const openAiConfig = getOpenAiCompatibleConfig();
     if (openAiConfig) {
-      return await runOpenAiCompatibleChat(
+      const result = await runOpenAiCompatibleChat(
         openAiConfig,
         messages,
         todayBanner,
@@ -1356,6 +1527,10 @@ export async function handleChatRequest(
         userLocation,
         partnerListings,
       );
+      if (answerCacheKey && result.status === 200) {
+        setCachedAnswer(answerCacheKey, result.body);
+      }
+      return result;
     }
 
     const rawGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
@@ -1412,7 +1587,7 @@ export async function handleChatRequest(
         : Promise.resolve(null);
 
     const resolveTitleFast = () =>
-      Promise.race([titlePromise, sleep(800).then(() => null)]);
+      Promise.race([titlePromise, sleep(120).then(() => null)]);
 
     // Fast 1-hop path for live OAU date/calendar/memo questions (saves 2 extra LLM round-trips)
     if (latestUserMsgText && isDirectLiveOauQuery(latestUserMsgText)) {
@@ -1425,13 +1600,17 @@ export async function handleChatRequest(
       );
       if (directSearch.found === true && typeof directSearch.summary === 'string' && directSearch.summary.trim()) {
         const suggestedTitle = await resolveTitleFast();
+        const responseBody = {
+          reply: sanitizeReplyFormatting(directSearch.summary),
+          attachments,
+          ...(suggestedTitle ? { suggestedTitle } : {}),
+        };
+        if (answerCacheKey) {
+          setCachedAnswer(answerCacheKey, responseBody);
+        }
         return {
           status: 200,
-          body: {
-            reply: sanitizeReplyFormatting(directSearch.summary),
-            attachments,
-            ...(suggestedTitle ? { suggestedTitle } : {}),
-          },
+          body: responseBody,
         };
       }
     }
@@ -1489,13 +1668,17 @@ export async function handleChatRequest(
         toolResults[0].result.summary.trim()
       ) {
         const suggestedTitle = await resolveTitleFast();
+        const responseBody = {
+          reply: sanitizeReplyFormatting(toolResults[0].result.summary),
+          attachments,
+          ...(suggestedTitle ? { suggestedTitle } : {}),
+        };
+        if (answerCacheKey) {
+          setCachedAnswer(answerCacheKey, responseBody);
+        }
         return {
           status: 200,
-          body: {
-            reply: sanitizeReplyFormatting(toolResults[0].result.summary),
-            attachments,
-            ...(suggestedTitle ? { suggestedTitle } : {}),
-          },
+          body: responseBody,
         };
       }
 
@@ -1532,13 +1715,18 @@ export async function handleChatRequest(
         'I found the campus details for you in the attached card below.',
     );
 
+    const responseBody = {
+      reply: replyText,
+      attachments,
+      ...(suggestedTitle ? { suggestedTitle } : {}),
+    };
+    if (answerCacheKey) {
+      setCachedAnswer(answerCacheKey, responseBody);
+    }
+
     return {
       status: 200,
-      body: {
-        reply: replyText,
-        attachments,
-        ...(suggestedTitle ? { suggestedTitle } : {}),
-      },
+      body: responseBody,
     };
   } catch (error: unknown) {
     const parsed = parseGeminiError(error);
@@ -1560,7 +1748,7 @@ export async function handleChatRequest(
         status: responseStatus,
         body: {
           error:
-            'The Gemini API key could not be authenticated. Please check or select a valid Gemini API key in Settings > Secrets and try again.',
+            'The GEMINI_API_KEY value is not a valid Gemini API key. Open Settings > Secrets (or your Vercel Environment Variables), replace GEMINI_API_KEY with a valid key from aistudio.google.com/apikey, and try again.',
         },
       };
     }

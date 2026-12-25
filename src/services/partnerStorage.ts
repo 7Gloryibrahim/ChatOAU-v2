@@ -69,6 +69,96 @@ export function normalizeWebsiteUrl(raw?: string | null): string | null {
   }
 }
 
+export const MAX_COVER_IMAGE_CHARS = 180000;
+
+export function sanitizeCoverImage(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_COVER_IMAGE_CHARS) return null;
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https:\/\/[^\s]{1,290}$/.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:') return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function compressImageToCoverDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a photo file (JPG, PNG, or WebP).');
+  }
+  if (file.size > 12 * 1024 * 1024) {
+    throw new Error('That image is too large (max 12MB). Please pick a smaller photo.');
+  }
+
+  const bitmapUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Could not read the selected image.'));
+    };
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not open that image format. Try JPG or PNG.'));
+    el.src = bitmapUrl;
+  });
+
+  const maxWidth = 880;
+  const scale = Math.min(1, maxWidth / Math.max(1, img.width));
+  const targetWidth = Math.max(1, Math.round(img.width * scale));
+  const targetHeight = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Image resizing is unavailable on this browser.');
+  }
+  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+  const formats: Array<'image/webp' | 'image/jpeg'> = ['image/webp', 'image/jpeg'];
+  const qualities = [0.82, 0.72, 0.6, 0.48, 0.36];
+
+  for (const mime of formats) {
+    for (const q of qualities) {
+      const dataUrl = canvas.toDataURL(mime, q);
+      if (
+        dataUrl.startsWith(`data:${mime};base64,`) &&
+        dataUrl.length <= MAX_COVER_IMAGE_CHARS
+      ) {
+        return dataUrl;
+      }
+    }
+  }
+
+  // Final smaller resize pass for very detailed flyers
+  const smallerCanvas = document.createElement('canvas');
+  smallerCanvas.width = Math.max(1, Math.round(targetWidth * 0.72));
+  smallerCanvas.height = Math.max(1, Math.round(targetHeight * 0.72));
+  const sCtx = smallerCanvas.getContext('2d');
+  if (sCtx) {
+    sCtx.drawImage(img, 0, 0, smallerCanvas.width, smallerCanvas.height);
+    const fallback = smallerCanvas.toDataURL('image/jpeg', 0.58);
+    if (fallback.length <= MAX_COVER_IMAGE_CHARS) {
+      return fallback;
+    }
+  }
+
+  throw new Error('This image is too detailed to fit cleanly. Try cropping it or picking another photo.');
+}
+
 export interface PartnerRequestRecord {
   id: string;
   ownerId: string;
@@ -89,6 +179,7 @@ export interface PartnerRequestRecord {
   latitude?: number;
   longitude?: number;
   googlePlaceId?: string;
+  coverImage?: string;
   status: PartnerRequestStatus;
   createdAtLabel?: string;
 }
@@ -111,6 +202,7 @@ export interface PartnerListingRecord {
   latitude?: number;
   longitude?: number;
   googlePlaceId?: string;
+  coverImage?: string;
   expiresAtDate?: string;
   active: boolean;
   publishedBy: string;
@@ -270,6 +362,7 @@ export async function submitPartnerRequest(input: {
   latitude?: number;
   longitude?: number;
   googlePlaceId?: string;
+  coverImage?: string;
 }): Promise<PartnerRequestRecord> {
   const requestId = makeDocId('preq');
   const path = `partnerRequests/${requestId}`;
@@ -297,6 +390,7 @@ export async function submitPartnerRequest(input: {
     input.longitude <= 180;
   const cleanPlaceId =
     cleanPresence === 'online' ? '' : (input.googlePlaceId ?? '').trim().slice(0, 256);
+  const cleanCoverImage = sanitizeCoverImage(input.coverImage);
 
   const payload: Record<string, unknown> = {
     id: requestId,
@@ -325,6 +419,7 @@ export async function submitPartnerRequest(input: {
     payload.longitude = input.longitude;
   }
   if (cleanPlaceId) payload.googlePlaceId = cleanPlaceId;
+  if (cleanCoverImage) payload.coverImage = cleanCoverImage;
 
   try {
     await setDoc(doc(db, 'partnerRequests', requestId), payload);
@@ -348,6 +443,7 @@ export async function submitPartnerRequest(input: {
       latitude: hasValidCoords ? input.latitude : undefined,
       longitude: hasValidCoords ? input.longitude : undefined,
       googlePlaceId: cleanPlaceId || undefined,
+      coverImage: cleanCoverImage || undefined,
       status: 'pending',
       createdAtLabel: 'Just now',
     };
@@ -393,6 +489,7 @@ export async function loadMyPartnerRequests(uid: string): Promise<PartnerRequest
         longitude: typeof data.longitude === 'number' && Number.isFinite(data.longitude) ? data.longitude : undefined,
         googlePlaceId:
           typeof data.googlePlaceId === 'string' && data.googlePlaceId ? data.googlePlaceId : undefined,
+        coverImage: sanitizeCoverImage(typeof data.coverImage === 'string' ? data.coverImage : null) ?? undefined,
         status: (data.status as PartnerRequestStatus) ?? 'pending',
         createdAtLabel: formatCreatedAt(data.createdAt),
       };
@@ -436,6 +533,7 @@ export async function loadAllPartnerRequests(): Promise<PartnerRequestRecord[]> 
         longitude: typeof data.longitude === 'number' && Number.isFinite(data.longitude) ? data.longitude : undefined,
         googlePlaceId:
           typeof data.googlePlaceId === 'string' && data.googlePlaceId ? data.googlePlaceId : undefined,
+        coverImage: sanitizeCoverImage(typeof data.coverImage === 'string' ? data.coverImage : null) ?? undefined,
         status: (data.status as PartnerRequestStatus) ?? 'pending',
         createdAtLabel: formatCreatedAt(data.createdAt),
       };
@@ -479,6 +577,7 @@ export async function loadPartnerListings(includeInactive = false): Promise<Part
         longitude: typeof data.longitude === 'number' && Number.isFinite(data.longitude) ? data.longitude : undefined,
         googlePlaceId:
           typeof data.googlePlaceId === 'string' && data.googlePlaceId ? data.googlePlaceId : undefined,
+        coverImage: sanitizeCoverImage(typeof data.coverImage === 'string' ? data.coverImage : null) ?? undefined,
         expiresAtDate:
           typeof data.expiresAtDate === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(data.expiresAtDate)
             ? data.expiresAtDate
@@ -557,6 +656,10 @@ export async function approveAndPublishPartnerRequest(
   if (cleanPresence !== 'online' && req.googlePlaceId?.trim()) {
     listingPayload.googlePlaceId = req.googlePlaceId.trim().slice(0, 256);
   }
+  const cleanCoverImage = sanitizeCoverImage(req.coverImage);
+  if (cleanCoverImage) {
+    listingPayload.coverImage = cleanCoverImage;
+  }
 
   try {
     const batch = writeBatch(db);
@@ -585,6 +688,7 @@ export async function approveAndPublishPartnerRequest(
       latitude: hasCoords ? req.latitude : undefined,
       longitude: hasCoords ? req.longitude : undefined,
       googlePlaceId: cleanPresence !== 'online' ? req.googlePlaceId : undefined,
+      coverImage: cleanCoverImage || undefined,
       expiresAtDate,
       active: true,
       publishedBy: adminUid,
@@ -623,6 +727,26 @@ export async function updatePartnerListingTier(
       tier: nextTier,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePartnerListingCoverImage(
+  listingId: string,
+  coverImage: string,
+): Promise<string> {
+  const path = `partnerListings/${listingId}`;
+  const cleanCover = sanitizeCoverImage(coverImage);
+  if (!cleanCover) {
+    throw new Error('Invalid or oversized image.');
+  }
+  try {
+    await updateDoc(doc(db, 'partnerListings', listingId), {
+      coverImage: cleanCover,
+      updatedAt: serverTimestamp(),
+    });
+    return cleanCover;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

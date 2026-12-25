@@ -48,6 +48,13 @@
           "minLength": 1,
           "maxLength": 50
         },
+        "birthday": {
+          "type": "string",
+          "description": "Optional birthday in MM-DD format (month and day only, no birth year stored) for personalized birthday greetings.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -314,6 +321,11 @@
           "description": "Optional Google Place ID corresponding to the resolved business address.",
           "maxLength": 256
         },
+        "coverImage": {
+          "type": "string",
+          "description": "Optional compressed shop photo, banner, or flyer (data:image/jpeg|png|webp;base64 or https:// URL).",
+          "maxLength": 180000
+        },
         "status": {
           "type": "string",
           "enum": ["pending", "approved", "rejected"],
@@ -460,6 +472,11 @@
           "description": "Optional Google Place ID corresponding to the resolved business address.",
           "maxLength": 256
         },
+        "coverImage": {
+          "type": "string",
+          "description": "Optional compressed shop photo, banner, or flyer displayed at the top of the Directory card.",
+          "maxLength": 180000
+        },
         "expiresAtDate": {
           "type": "string",
           "description": "Optional paid renewal expiry date in YYYY-MM-DD format.",
@@ -502,6 +519,66 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AlertSubscriber": {
+      "title": "AlertSubscriber",
+      "description": "Verified user who opted in to free OAU campus alerts (resumption dates, Registrar memos, deadlines, and ChatOAU updates).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document ID matching the subscriber Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the subscriber.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address for free campus update alerts.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Subscriber display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "level": {
+          "type": "string",
+          "enum": ["", "Prospective", "100L", "200L", "300L", "400L", "500L", "600L", "Postgrad"],
+          "description": "Optional academic level or prospective status for targeted alerts."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether alerts are currently active for this subscriber."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user subscribed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the subscription was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "email",
+        "displayName",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -524,6 +601,10 @@
     "/partnerListings/{listingId}": {
       "schema": { "$ref": "#/entities/PartnerListing" },
       "description": "Admin-approved campus partner directory listings visible to verified users."
+    },
+    "/alertSubscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/AlertSubscriber" },
+      "description": "Opt-in free OAU update alert subscribers readable only by the subscriber or verified admin."
     }
   }
 }

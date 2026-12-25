@@ -17,6 +17,7 @@ export interface UserProfile {
   nickname?: string;
   username: string;
   preferredCallName: string;
+  birthday?: string;
 }
 
 export interface RouteAttachment {
@@ -66,6 +67,7 @@ export interface SponsoredPartnerSummary {
   latitude?: number;
   longitude?: number;
   googlePlaceId?: string;
+  coverImage?: string;
 }
 
 export interface PartnerAttachment {

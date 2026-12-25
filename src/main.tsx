@@ -19,7 +19,28 @@ console.error = (...args: unknown[]) => {
 };
 
 if (import.meta.env.PROD) {
-  registerSW({immediate: true});
+  let refreshing = false;
+  if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !refreshing) {
+        refreshing = true;
+        window.location.reload();
+      }
+    });
+  }
+
+  const updateSW = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      void updateSW(true);
+    },
+    onRegisteredSW(_swUrl, registration) {
+      if (registration) {
+        void registration.update();
+      }
+    },
+  });
 }
 
 createRoot(document.getElementById('root')!).render(
